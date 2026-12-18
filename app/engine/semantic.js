@@ -107,7 +107,8 @@ function extractNumbersWithUnits(text) {
   const raw = String(text || '');
   // Exclude step numbers like "Étape 1", "Phase 2", "1.", "1)", "1/5"
   const cleaned = raw
-    .replace(/\b(?:étape|etape|phase|point|page|slide|chapitre|partie)\s*\d+/gi, ' ')
+    .replace(/\b(?:étape|etape|phase|point|page|slide|chapitre|partie|numéro|numero)\s*(?:n°\s*)?\d+/gi, ' ')
+    .replace(/\bn°\s*\d+/gi, ' ')
     .replace(/(?:^|\s)\d+\s*[.)\/→-]/g, ' ');
   const unitRe = /(\d+(?:[.,\s]\d+)?)\s*(%|€|eur|euros?|min(?:utes?)?|h|heures?|jours?|semaines?|mois|ans?|x|fois|k€|m€)\b/gi;
   const withUnits = [];
@@ -151,11 +152,32 @@ function extractConcreteNouns(slide) {
     slide?.chartData || '',
     slide?.visualMetaphor || ''
   ];
+  const compoundKeys = Object.keys(lex)
+    .filter(k => k.includes(' '))
+    .sort((a, b) => b.length - a.length);
+
   const foundFr = [];
   const foundEn = [];
   const seen = new Set();
+
   for (const src of sources) {
-    const tokens = tokenizeNormalized(src);
+    let norm = normalizeText(src).replace(/[’'`".,;:!?()[\]{}«»—–\/\\|]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!norm) continue;
+    // 1. Traiter les noms composés en priorité avant les mots seuls
+    for (const ck of compoundKeys) {
+      const padded = ` ${norm} `;
+      const target = ` ${ck} `;
+      if (padded.includes(target)) {
+        if (!seen.has(ck)) {
+          seen.add(ck);
+          foundFr.push(ck);
+          foundEn.push(lex[ck]);
+        }
+        norm = padded.split(target).join(' ').replace(/\s+/g, ' ').trim();
+      }
+    }
+    // 2. Ensuite les mots seuls restants
+    const tokens = norm.split(/\s+/).filter(Boolean);
     for (const tok of tokens) {
       if (lex[tok] && !seen.has(tok)) {
         seen.add(tok);
@@ -165,6 +187,173 @@ function extractConcreteNouns(slide) {
     }
   }
   return { foundFr, foundEn };
+}
+
+export function isDuplicateCaption(title, caption) {
+  const nt = normalizeText(title).replace(/[^a-z0-9]/g, '');
+  const nc = normalizeText(caption).replace(/[^a-z0-9]/g, '');
+  if (!nc) return true;
+  if (!nt) return false;
+  return nt === nc || nt.includes(nc);
+}
+
+/**
+ * Sépare les consignes (Public, Direction artistique, Format, Ton, Objectif, nombre de pages)
+ * du contenu réel (plan « Page N — ... » ou lignes de contenu) avant toute structuration.
+ */
+export function parseBrief(rawText) {
+  const lines = String(rawText || '').replace(/\r\n?/g, '\n').split('\n').map(l => l.trim()).filter(Boolean);
+  const params = {
+    pageCount: null,
+    audience: null,
+    universeId: null,
+    format: null,
+    tone: null,
+    objective: null,
+    author: null,
+    theme: null
+  };
+  const contentLines = [];
+  const pages = [];
+  let currentPage = null;
+
+  const mapUniverse = val => {
+    const n = normalizeText(val);
+    if (n.includes('executif') || n.includes('sobre') || n.includes('champagne') || n.includes('noir')) return 'executif';
+    if (n.includes('minimal')) return 'minimaliste';
+    if (n.includes('magazine') || n.includes('editorial') || n.includes('terracotta')) return 'magazine';
+    if (n.includes('cinema') || n.includes('nuit') || n.includes('sombre')) return 'cinematique';
+    if (n.includes('humain') || n.includes('chaleureux') || n.includes('sauge')) return 'humain';
+    return null;
+  };
+
+  const mapTone = val => {
+    const n = normalizeText(val);
+    if (n.includes('direct')) return 'direct';
+    if (n.includes('chaleur')) return 'chaleureux';
+    if (n.includes('pedagog')) return 'pédagogique';
+    if (n.includes('sobre')) return 'sobre';
+    return null;
+  };
+
+  const mapObjective = val => {
+    const n = normalizeText(val);
+    if (n.includes('convainc')) return 'convaincre';
+    if (n.includes('vend')) return 'vendre';
+    if (n.includes('inspir')) return 'inspirer';
+    if (n.includes('expliqu')) return 'expliquer';
+    return null;
+  };
+
+  for (const line of lines) {
+    // Page N — Titre / Slide N : Titre
+    const pageMatch = line.match(/^(?:page|slide|diapo|vue)\s*(\d{1,2})\s*(?:[—–:\-\.]\s*(.*))?$/i);
+    if (pageMatch) {
+      currentPage = {
+        num: Number(pageMatch[1]),
+        header: (pageMatch[2] || '').trim(),
+        details: []
+      };
+      pages.push(currentPage);
+      continue;
+    }
+
+    // Consignes globales (uniquement hors bloc Page N, ou en tête de brief)
+    if (!currentPage) {
+      const cmdMatch = line.match(/^(?:cr[eé]e[rz]?|fais|g[eé]n[eè]re[rz]?|r[eé]dige[rz]?|pr[eé]pare[rz]?|construis)\b/i);
+      if (cmdMatch) {
+        const numM = line.match(/\b(\d{1,2})\s*(?:pages?|slides?|vues?|diapos?)\b/i);
+        if (numM) params.pageCount = Number(numM[1]);
+        if (/16\s*[:x\/]\s*9|paysage|pr[eé]sentation/i.test(line)) params.format = '16:9';
+        else if (/4\s*[:x\/]\s*5|portrait|carrousel|linkedin/i.test(line)) params.format = '4:5';
+        const topicM = line.match(/\bsur\s+(.+?)(?:\s+de\s+\d+\s+pages?|\s+en\s+\d+\s+pages?|$)/i);
+        if (topicM && !params.theme) params.theme = topicM[1].replace(/[.!?]+$/, '').trim();
+        continue;
+      }
+
+      const audM = line.match(/^(?:public(?:\s+cible)?|audience|cible)\s*[:—–-]\s*(.+)$/i);
+      if (audM) {
+        const rawAud = audM[1].trim();
+        const found = AUDIENCES.find(a => normalizeText(rawAud).includes(normalizeText(a.id)));
+        params.audience = found ? found.id : rawAud;
+        continue;
+      }
+
+      const daM = line.match(/^(?:direction\s+artistique|da|univers(?:\s+graphique)?|style(?:\s+visuel)?|palette|th[eè]me\s+visuel)\s*[:—–-]\s*(.+)$/i);
+      if (daM) {
+        const u = mapUniverse(daM[1]);
+        if (u) params.universeId = u;
+        continue;
+      }
+
+      const fmtM = line.match(/^format\s*[:—–-]\s*(.+)$/i);
+      if (fmtM) {
+        params.format = /16\s*[:x\/]\s*9|paysage/i.test(fmtM[1]) ? '16:9' : '4:5';
+        continue;
+      }
+
+      const toneM = line.match(/^(?:ton|tonalit[eé])\s*[:—–-]\s*(.+)$/i);
+      if (toneM) {
+        const t = mapTone(toneM[1]);
+        if (t) params.tone = t;
+        continue;
+      }
+
+      const objM = line.match(/^(?:objectif|but)\s*[:—–-]\s*(.+)$/i);
+      if (objM) {
+        const o = mapObjective(objM[1]);
+        if (o) params.objective = o;
+        continue;
+      }
+
+      const authM = line.match(/^(?:auteur|signature)\s*[:—–-]\s*(.+)$/i);
+      if (authM) {
+        params.author = authM[1].trim();
+        continue;
+      }
+
+      const cntM = line.match(/^(?:nombre\s+de\s+pages?|pages?)\s*[:—–-]\s*(\d{1,2})\b/i);
+      if (cntM) {
+        params.pageCount = Number(cntM[1]);
+        continue;
+      }
+
+      const subjM = line.match(/^(?:sujet|th[eè]me|titre)\s*[:—–-]\s*(.+)$/i);
+      if (subjM) {
+        params.theme = subjM[1].trim();
+        continue;
+      }
+
+      if (/^(?:plan(?:\s+d[eé]taill[eé])?|contenu|consignes?|structure)\s*[:—–-]?$/i.test(line)) {
+        continue;
+      }
+
+      contentLines.push(line);
+    } else {
+      // Stop collecting into currentPage if a trailing global instruction appears after the outline
+      if (/^(?:public(?:\s+cible)?|direction\s+artistique|format|ton|tonalit[eé]|objectif|auteur|palette)\s*[:—–-]\s*/i.test(line)) {
+        const audM = line.match(/^(?:public(?:\s+cible)?|audience|cible)\s*[:—–-]\s*(.+)$/i);
+        if (audM) {
+          const found = AUDIENCES.find(a => normalizeText(audM[1]).includes(normalizeText(a.id)));
+          params.audience = found ? found.id : audM[1].trim();
+          continue;
+        }
+        const daM = line.match(/^(?:direction\s+artistique|palette)\s*[:—–-]\s*(.+)$/i);
+        if (daM) { const u = mapUniverse(daM[1]); if (u) params.universeId = u; continue; }
+        const fmtM = line.match(/^format\s*[:—–-]\s*(.+)$/i);
+        if (fmtM) { params.format = /16\s*[:x\/]\s*9|paysage/i.test(fmtM[1]) ? '16:9' : '4:5'; continue; }
+        const toneM = line.match(/^(?:ton|tonalit[eé])\s*[:—–-]\s*(.+)$/i);
+        if (toneM) { const t = mapTone(toneM[1]); if (t) params.tone = t; continue; }
+        const objM = line.match(/^objectif\s*[:—–-]\s*(.+)$/i);
+        if (objM) { const o = mapObjective(objM[1]); if (o) params.objective = o; continue; }
+        const authM = line.match(/^auteur\s*[:—–-]\s*(.+)$/i);
+        if (authM) { params.author = authM[1].trim(); continue; }
+      }
+      currentPage.details.push(line);
+    }
+  }
+
+  return { params, pages, contentLines };
 }
 
 function hasAbstractNotion(text) {

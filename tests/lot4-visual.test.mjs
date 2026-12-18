@@ -109,3 +109,99 @@ test('demos.html: CSP stricte, IDs DOM présents, exclu du service worker et anc
   assert.match(sw, /path\.endsWith\('\/demos\.html'\)\|\|path\.endsWith\('\/app\/demos\.js'\)/);
 });
 
+test('E2E Brief 8 pages: consignes séparées, 8 slides du plan, noms composés (robot aspirateur -> vacuum), aucune photo de rover, aucun doublon, aucun texte de remplissage', async () => {
+  const { generateLocalStoryboard } = await import('../app/gemini.js');
+  const { renderSlideToCanvas } = await import('../app/renderer.js');
+
+  const brief = [
+    'Crée un carrousel LinkedIn de 8 pages sur comment fonctionne un agent IA',
+    'Public : Dirigeants',
+    'Direction artistique : Exécutif sobre',
+    'Format : 4:5',
+    'Ton : sobre',
+    'Page 1 — Un chatbot répond. Un agent agit.',
+    'La différence décisive pour votre équipe.',
+    'Page 2 — Comme un robot aspirateur, il choisit le chemin.',
+    'Vous fixez l’objectif et les limites.',
+    'Page 3 — Ce qui se passe sous le capot',
+    '- Le modèle : il décide quoi faire',
+    '- L’objectif : la mission confiée',
+    '- Le contexte : vos données utiles',
+    '- Les outils : vos logiciels',
+    'Page 4 — Étape 1 : clarifier, puis tester et déployer',
+    '- Étape 1 : cadrer le besoin',
+    '- Étape 2 : brancher vos outils',
+    '- Étape 3 : valider les résultats',
+    'Page 5 — Qu’est-ce que ça vous rapporte ?',
+    '30 minutes gagnées chaque matin sur vos e-mails.',
+    'Avant : 45 min | Sans agent',
+    'Après : 15 min | Avec agent',
+    'Page 6 — Ce qu’il ne faut pas confier sans validation',
+    'Les décisions juridiques et financières restent humaines.',
+    'Page 7 — « La clarté d’exécution fait la différence. »',
+    'Page 8 — À vous de jouer.',
+    'Quelle tâche confieriez-vous en premier ?'
+  ].join('\n');
+
+  const deck = generateLocalStoryboard({ idea: brief, audience: 'Grand public', pageCount: 'auto', imageStyle: 'photoreal' });
+
+  // 1. Exactement 8 slides, consignes extraites et jamais transformées en slides
+  assert.equal(deck.slides.length, 8, `Attendu 8 slides, reçu ${deck.slides.length}`);
+  assert.equal(deck.parsedParams.audience, 'Dirigeants');
+  assert.equal(deck.parsedParams.universeId, 'executif');
+  assert.equal(deck.parsedParams.format, '4:5');
+  assert.equal(deck.parsedParams.tone, 'sobre');
+  for (const s of deck.slides) {
+    assert.doesNotMatch(s.title, /^(Public|Direction artistique|Format|Ton|Crée un carrousel)/i, `Consigne devenue slide: ${s.title}`);
+    assert.equal(s.concepts.length, 3, `3 propositions attendues sur "${s.title}"`);
+  }
+  assert.match(deck.slides[0].title, /Un chatbot répond/i);
+  assert.match(deck.slides[1].title, /robot aspirateur/i);
+  assert.match(deck.slides[7].title, /À vous de jouer/i);
+
+  // 2. Nom composé « robot aspirateur » -> « robot vacuum cleaner » + aucune photo de rover ne passe
+  const slide2 = deck.slides[1];
+  assert.match(slide2.analysis.visualQuery, /vacuum/i, `Requête visuelle attendue avec "vacuum", reçu: "${slide2.analysis.visualQuery}"`);
+  const rover = { url: 'https://x.test/rover.jpg', title: 'NASA Mars Curiosity robot rover on red planet', tags: ['robot', 'mars', 'rover'], width: 1920, height: 1080 };
+  const vac = { url: 'https://x.test/vac.jpg', title: 'Autonomous robot vacuum cleaner on wooden floor', tags: ['robot', 'vacuum', 'cleaner'], width: 1600, height: 1066 };
+  assert.equal(scoreCandidate(rover, { visualQuery: slide2.analysis.visualQuery }, slide2.analysis, null), 0, 'Un rover martien ne doit jamais passer pour robot aspirateur');
+  assert.ok(scoreCandidate(vac, { visualQuery: slide2.analysis.visualQuery }, slide2.analysis, null) >= RELEVANCE_THRESHOLD);
+
+  // 3. Une même photo n'est jamais utilisée deux fois dans un deck
+  const usedUrls = new Set();
+  const mockFetch = async () => [vac];
+  const r1 = await selectBestImage({ visualQuery: 'robot vacuum cleaner' }, slide2.analysis, null, { fetchCandidates: mockFetch, downloadSafe: async u => `data:image/jpeg;base64,${u}`, usedUrls });
+  const r2 = await selectBestImage({ visualQuery: 'robot vacuum cleaner' }, slide2.analysis, null, { fetchCandidates: mockFetch, downloadSafe: async u => `data:image/jpeg;base64,${u}`, usedUrls });
+  assert.equal(r1.ok, true);
+  assert.equal(r2.ok, false, 'La même URL photo ne doit jamais être réutilisée deux fois dans un deck');
+
+  // 4. Aucun schéma générique cycle sur la page 4 qui ne contient pas Planifier/Agir/Vérifier/Corriger
+  assert.notEqual(deck.slides[3].kind, 'cycle', 'Pas de cycle générique sans étapes Planifier/Agir/Vérifier/Corriger');
+
+  // 5. Aucun texte de remplissage dans un rendu sans photo
+  const prevDoc = globalThis.document;
+  globalThis.document = { fonts: { ready: Promise.resolve() } };
+  const drawnTexts = [];
+  const ctx = {
+    fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: 'left', globalAlpha: 1,
+    scale() {}, save() {}, restore() {}, fillRect() {}, strokeRect() {}, rect() {},
+    beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, arc() {}, clip() {}, drawImage() {}, setLineDash() {},
+    createLinearGradient: () => ({ addColorStop() {} }),
+    createRadialGradient: () => ({ addColorStop() {} }),
+    measureText: t => ({ width: String(t || '').length * 12 }),
+    fillText(t) { drawnTexts.push(String(t || '')); },
+    fill() {}, stroke() {}
+  };
+  try {
+    for (let i = 0; i < deck.slides.length; i++) {
+      await renderSlideToCanvas({ width: 0, height: 0, getContext: () => ctx }, deck.slides[i], i, deck.slides.length, { format: '4:5', themeId: 'executif', universeId: 'executif', fontStyle: 'serif-exec', corners: 'sharp' });
+    }
+    for (const t of drawnTexts) {
+      assert.doesNotMatch(t, /Photographie immersive pleine page|Image \(6–7 col\.\)|Visuel \/ Chiffre clé|Photo libre, Radar/i, `Texte de remplissage interdit: "${t}"`);
+    }
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+

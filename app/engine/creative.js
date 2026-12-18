@@ -118,7 +118,7 @@ export function generateConcepts(slide = {}, analysis = null, context = {}) {
 
   const familyA = a.intent === 'Comparaison' ? 'Comparaison' : 'Photographie immersive';
   const hasUserChartData = slide.dataSource === 'user' && !!(slide.chartData && String(slide.chartData).trim());
-  const hasRealData = !!(hasUserChartData || slide.dataSource === 'user' || (a.numbers && a.numbers.length >= 1));
+  const hasRealData = !!(hasUserChartData || slide.dataSource === 'user' || a.intent === 'Statistique');
   const familyB = hasUserChartData
     ? 'Graphique'
     : (hasRealData ? 'Chiffre clé' : 'Image et texte côte à côte');

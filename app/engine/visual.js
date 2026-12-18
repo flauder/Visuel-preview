@@ -30,15 +30,31 @@ export function computeAspectRatioForBox(imageBox) {
   return '3:4';
 }
 
+const GENERIC_MODIFIERS = new Set([
+  'robot', 'modern', 'minimalist', 'sleek', 'clean', 'autonomous', 'luxury', 'artisan',
+  'professional', 'digital', 'smart', 'executive', 'business', 'corporate', 'simple',
+  'natural', 'warm', 'bright', 'dark', 'french', 'european', 'human', 'daily', 'real',
+  'work', 'working', 'cleaner', 'assistant', 'interface', 'system', 'device', 'tool',
+  'machine', 'concept', 'abstract', 'background', 'analog', 'wooden', 'metal', 'steel',
+  'glass', 'leather', 'brass', 'open', 'closed', 'small', 'large', 'fast', 'slow'
+]);
+
+export function extractMainNoun(visualQuery) {
+  const terms = extractTerms(visualQuery);
+  if (!terms.length) return '';
+  const specific = terms.find(t => !GENERIC_MODIFIERS.has(t));
+  return specific || terms[terms.length - 1];
+}
+
 /**
  * EF-16.2: Estimated metadata relevance score (0..1) based on visualQuery, subject, action & scene,
- * with resolution (>= 1080px) and orientation match bonuses.
+ * requiring the main scene noun to be present in candidate metadata, plus resolution & orientation bonuses.
  */
 export function scoreCandidate(candidate, concept = {}, analysis = {}, layout = null) {
   if (!candidate || typeof candidate !== 'object') return 0;
+  const rawQuery = String(concept?.visualQuery || analysis?.visualQuery || '').trim();
   const queryTerms = extractTerms([
-    concept?.visualQuery || '',
-    analysis?.visualQuery || '',
+    rawQuery,
     analysis?.subject || '',
     analysis?.action || '',
     concept?.scene || ''
@@ -51,6 +67,12 @@ export function scoreCandidate(candidate, concept = {}, analysis = {}, layout = 
     Array.isArray(candidate.tags) ? candidate.tags.join(' ') : (candidate.tags || ''),
     candidate.description || ''
   ].join(' '));
+
+  // Le nom principal de la scène (ex: "vacuum" pour "robot vacuum cleaner") doit figurer dans les métadonnées
+  const mainNoun = extractMainNoun(rawQuery);
+  if (mainNoun && !metaText.includes(mainNoun)) {
+    return 0;
+  }
 
   let matched = 0;
   for (const term of queryTerms) {
@@ -84,14 +106,15 @@ export function rankImageCandidates(candidates = [], concept = {}, analysis = {}
 
 /**
  * EF-15 / EF-16 / EF-18: Select best image strictly from concept.visualQuery & concept.scene.
- * Tries top 3 ranked candidates above threshold; below threshold returns fallbackConceptC=true.
+ * Tries top 3 ranked candidates above threshold (excluding usedUrls); below threshold returns fallbackConceptC=true.
  */
 export async function selectBestImage(concept = {}, analysis = {}, layout = null, opts = {}) {
   const {
     fetchCandidates,
     downloadSafe,
     verifyWithGemini = null,
-    threshold = RELEVANCE_THRESHOLD
+    threshold = RELEVANCE_THRESHOLD,
+    usedUrls = null
   } = opts;
 
   const query = String(concept?.visualQuery || analysis?.visualQuery || '').trim();
@@ -104,7 +127,14 @@ export async function selectBestImage(concept = {}, analysis = {}, layout = null
   }
 
   const rawCandidates = await fetchCandidates(query);
-  const ranked = rankImageCandidates(rawCandidates, concept, analysis, layout);
+  const filtered = usedUrls instanceof Set
+    ? (Array.isArray(rawCandidates) ? rawCandidates : []).filter(c => {
+        const u1 = String(c?.url || '').trim();
+        const u2 = String(c?.sourceUrl || '').trim();
+        return (!u1 || !usedUrls.has(u1)) && (!u2 || !usedUrls.has(u2));
+      })
+    : rawCandidates;
+  const ranked = rankImageCandidates(filtered, concept, analysis, layout);
   const eligible = ranked.filter(c => c.score >= threshold).slice(0, 3);
 
   for (const cand of eligible) {
@@ -132,6 +162,11 @@ export async function selectBestImage(concept = {}, analysis = {}, layout = null
         // EF-17: on 429 or error, keep image with verified: false
         verified = false;
       }
+    }
+
+    if (usedUrls instanceof Set) {
+      if (cand.url) usedUrls.add(String(cand.url).trim());
+      if (cand.sourceUrl) usedUrls.add(String(cand.sourceUrl).trim());
     }
 
     return {

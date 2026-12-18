@@ -3,6 +3,7 @@
  */
 
 import { computeSlideLayout } from './engine/layout.js';
+import { isDuplicateCaption } from './engine/semantic.js';
 
 export const THEMES = {
   executif:  { label: 'Exécutif sobre',       bg: '#0b0b0a', surface: '#121210', soft: '#161614', ink: '#ece8e1', muted: '#b9b5ae', secondary: '#86827b', line: '#2b2a27', accent: '#b9a27a', accentAlt: '#a9b4c2', accentLight: '#b9a27a', darkBar: '#0b0b0a', darkText: '#ece8e1', pastels: ['#141412', '#141412', '#141412', '#141412'], pills: ['#1f1e1b', '#1f1e1b', '#1f1e1b', '#1f1e1b'], isExec: true },
@@ -153,17 +154,39 @@ function wrapText(ctx, text, maxW, maxLines = 4) {
   return wrapTextInfo(ctx, text, maxW, maxLines).lines;
 }
 
-function fitTitle(ctx, text, maxW, maxLines, startSize, minSize = 38, fontFamily = 'Inter, sans-serif', uppercase = false) {
+function fitTitle(ctx, text, maxW, maxLines, startSize, minSize = 22, fontFamily = 'Inter, sans-serif', uppercase = false) {
   const raw = uppercase ? String(text || '').toUpperCase() : String(text || '');
+  const floorSize = Math.min(minSize, 24);
   let size = uppercase ? Math.round(startSize * 0.88) : startSize;
   ctx.font = `800 ${size}px ${fontFamily}`;
   let res = wrapTextInfo(ctx, raw, maxW, maxLines);
-  while (size > minSize && (res.truncated || res.lines.some(l => ctx.measureText(l).width > maxW))) {
+  while (size > floorSize && (res.truncated || res.lines.some(l => ctx.measureText(l).width > maxW))) {
     size -= 4;
     ctx.font = `800 ${size}px ${fontFamily}`;
     res = wrapTextInfo(ctx, raw, maxW, maxLines);
   }
+  if (res.truncated) {
+    // Jamais de texte coupé : autorise des lignes supplémentaires plutôt que tronquer
+    res = wrapTextInfo(ctx, raw, maxW, maxLines + 4);
+  }
   return { size, lines: res.lines };
+}
+
+function fitBodyText(ctx, text, maxW, maxH, startSize, minSize = 18, fontPrefix = '400', fontFamily = 'Inter, sans-serif', lineRatio = 1.38) {
+  const raw = String(text || '').trim();
+  if (!raw) return { size: startSize, lines: [], lineHeight: Math.round(startSize * lineRatio) };
+  let size = startSize;
+  while (size >= minSize) {
+    ctx.font = `${fontPrefix} ${size}px ${fontFamily}`;
+    const lh = Math.round(size * lineRatio);
+    const maxLines = Math.max(2, Math.floor(maxH / lh));
+    const res = wrapTextInfo(ctx, raw, maxW, maxLines);
+    if (!res.truncated) return { size, lines: res.lines, lineHeight: lh };
+    size -= 2;
+  }
+  ctx.font = `${fontPrefix} ${minSize}px ${fontFamily}`;
+  const lh = Math.round(minSize * lineRatio);
+  return { size: minSize, lines: wrapText(ctx, raw, maxW, 10), lineHeight: lh };
 }
 
 function roundRect(ctx, x, y, w, h, r) {
@@ -740,16 +763,18 @@ function drawTypoSlide(ctx, slide, layout, T, fontCfg, meta, W, H, M) {
   ctx.fillStyle = T.ink;
   const maxW = W - M * 2 - 80;
   const maxLines = (slide.title || '').length > 60 ? 4 : 3;
-  const ft = fitTitle(ctx, slide.title || '', maxW, maxLines, layout.titleSize + 8, 36, fontCfg.titleFont, fontCfg.uppercase);
+  const ft = fitTitle(ctx, slide.title || '', maxW, maxLines, layout.titleSize + 6, 26, fontCfg.titleFont, fontCfg.uppercase);
   ctx.font = `${weight} ${ft.size}px ${fontCfg.titleFont}`;
-  const startY = isWide ? 290 : 380;
+  const startY = isWide ? 280 : 360;
   ft.lines.forEach((l, i) => ctx.fillText(l, M + 40, startY + i * (ft.size * layout.lineHeight), maxW));
-  const afterTitle = startY + ft.lines.length * (ft.size * layout.lineHeight) + 36;
+  const afterTitle = startY + ft.lines.length * (ft.size * layout.lineHeight) + 32;
 
-  if (slide.caption) {
+  if (slide.caption && !isDuplicateCaption(slide.title, slide.caption)) {
+    const availH = Math.max(90, H - afterTitle - 96);
+    const body = fitBodyText(ctx, slide.caption, maxW, availH, isWide ? 28 : 30, 18, '400', 'Inter, sans-serif', 1.42);
     ctx.fillStyle = T.muted;
-    ctx.font = `400 ${isWide ? 28 : 32}px Inter, sans-serif`;
-    wrapText(ctx, slide.caption, maxW, 4).forEach((l, i) => ctx.fillText(l, M + 40, afterTitle + i * (isWide ? 40 : 46), maxW));
+    ctx.font = `400 ${body.size}px Inter, sans-serif`;
+    body.lines.forEach((l, i) => ctx.fillText(l, M + 40, afterTitle + i * body.lineHeight, maxW));
   }
   ctx.restore();
 }
@@ -1263,27 +1288,21 @@ function drawHeaderBar(ctx, slide, meta, T, styleId, W, M, index, total, overPho
 }
 
 function drawImmersivePhotoSlide(ctx, slide, preloadedImg, layout, T, fontCfg, styleId, meta, W, H, M, index, total) {
+  // Sans photo pertinente : bascule proprement sur la proposition sans image (zéro texte de remplissage)
+  if (!preloadedImg) {
+    ctx.fillStyle = T.bg;
+    ctx.fillRect(0, 0, W, H);
+    drawHeaderBar(ctx, slide, meta, T, styleId, W, M, index, total, false);
+    drawTypoSlide(ctx, slide, layout, T, fontCfg, meta, W, H, M);
+    return;
+  }
+
   const isWide = meta.format === '16:9';
   const weight = fontCfg.titleWeight || (T.isExec ? 400 : 800);
   const tb = layout.textBox;
 
   // Image pleine page (0, 0, W, H)
-  if (preloadedImg) {
-    drawCoverImage(ctx, preloadedImg, 0, 0, W, H, 0, layout.focal);
-  } else {
-    ctx.fillStyle = T.isExec ? '#121210' : T.darkBar;
-    ctx.fillRect(0, 0, W, H);
-    if (T.isExec) {
-      ctx.strokeStyle = T.line || '#2b2a27';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(M + 0.5, 106.5, W - M * 2 - 1, H * 0.36);
-    }
-    ctx.fillStyle = T.isExec ? (T.secondary || T.muted) : '#94A3B8';
-    ctx.textAlign = 'center';
-    ctx.font = '600 22px Inter, sans-serif';
-    ctx.fillText(slide.loading ? 'Génération du visuel…' : 'Photographie immersive pleine page', W / 2, H * 0.28, W - M * 2 - 48);
-    ctx.textAlign = 'left';
-  }
+  drawCoverImage(ctx, preloadedImg, 0, 0, W, H, 0, layout.focal);
 
   // Voile de lisibilité (scrim) en surimpression pour garantir le contraste haut & bas
   const scrim = ctx.createLinearGradient(0, 0, 0, H);
@@ -1306,19 +1325,20 @@ function drawImmersivePhotoSlide(ctx, slide, preloadedImg, layout, T, fontCfg, s
   ctx.lineTo(tb.x + 56, tb.y - 18.5);
   ctx.stroke();
 
-  const ft = fitTitle(ctx, slide.title || '', maxW, isLongTitle ? 4 : 3, layout.titleSize, 34, fontCfg.titleFont, fontCfg.uppercase);
+  const ft = fitTitle(ctx, slide.title || '', maxW, isLongTitle ? 4 : 3, layout.titleSize, 26, fontCfg.titleFont, fontCfg.uppercase);
   ctx.fillStyle = '#ece8e1';
   ctx.font = `${weight} ${ft.size}px ${fontCfg.titleFont}`;
   const titleStartY = tb.y + ft.size;
   ft.lines.forEach((l, i) => ctx.fillText(l, tb.x, titleStartY + i * (ft.size * layout.lineHeight), maxW));
-  let curY = titleStartY + ft.lines.length * (ft.size * layout.lineHeight) + 22;
+  let curY = titleStartY + ft.lines.length * (ft.size * layout.lineHeight) + 20;
 
-  if (slide.caption) {
+  if (slide.caption && !isDuplicateCaption(slide.title, slide.caption)) {
+    const availH = Math.max(70, H - curY - 96);
+    const body = fitBodyText(ctx, slide.caption, maxW, availH, isWide ? 24 : 26, 17, '400', 'Inter, sans-serif', 1.38);
     ctx.fillStyle = '#b9b5ae';
-    ctx.font = `400 ${isWide ? 24 : 28}px Inter, sans-serif`;
-    const capLines = wrapText(ctx, slide.caption, maxW, 3);
-    capLines.forEach((l, i) => ctx.fillText(l, tb.x, curY + i * (isWide ? 34 : 40), maxW));
-    curY += capLines.length * (isWide ? 34 : 40) + 18;
+    ctx.font = `400 ${body.size}px Inter, sans-serif`;
+    body.lines.forEach((l, i) => ctx.fillText(l, tb.x, curY + i * body.lineHeight, maxW));
+    curY += body.lines.length * body.lineHeight + 16;
   }
 
   if (slide.leftCol || slide.rightCol) {
@@ -1344,6 +1364,12 @@ function drawImmersivePhotoSlide(ctx, slide, preloadedImg, layout, T, fontCfg, s
 }
 
 function drawSideBySideSlide(ctx, slide, preloadedImg, layout, T, fontCfg, cornerCfg, styleId, meta, W, H, M) {
+  // Sans photo pertinente : bascule proprement sur la proposition sans image (zéro texte de remplissage)
+  if (!preloadedImg) {
+    drawTypoSlide(ctx, slide, layout, T, fontCfg, meta, W, H, M);
+    return;
+  }
+
   const isWide = meta.format === '16:9';
   const weight = fontCfg.titleWeight || (T.isExec ? 400 : 800);
   const ib = layout.imageBox;
@@ -1351,23 +1377,7 @@ function drawSideBySideSlide(ctx, slide, preloadedImg, layout, T, fontCfg, corne
   const rad = T.isExec ? 0 : cornerCfg.r;
 
   // Image à gauche (6 à 7 colonnes)
-  if (preloadedImg) {
-    drawStyledCoverImage(ctx, preloadedImg, ib.x, ib.y, ib.w, ib.h, rad, styleId, T, layout.focal, layout.overlay);
-  } else {
-    if (!T.isExec) {
-      ctx.fillStyle = T.soft;
-      roundRect(ctx, ib.x, ib.y, ib.w, ib.h, rad); ctx.fill();
-    } else {
-      ctx.strokeStyle = T.line || '#2b2a27';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(ib.x + 0.5, ib.y + 0.5, ib.w - 1, ib.h - 1);
-    }
-    ctx.fillStyle = T.muted;
-    ctx.textAlign = 'center';
-    ctx.font = '600 20px Inter, sans-serif';
-    ctx.fillText(slide.loading ? 'Génération…' : 'Image (6–7 col.)', ib.x + ib.w / 2, ib.y + ib.h / 2, ib.w - 32);
-    ctx.textAlign = 'left';
-  }
+  drawStyledCoverImage(ctx, preloadedImg, ib.x, ib.y, ib.w, ib.h, rad, styleId, T, layout.focal, layout.overlay);
 
   // Texte à droite (5 à 6 colonnes)
   const isLongTitle = String(slide.title || '').trim().length > 60;
@@ -1378,19 +1388,20 @@ function drawSideBySideSlide(ctx, slide, preloadedImg, layout, T, fontCfg, corne
   ctx.lineTo(tb.x + 48, tb.y + 8.5);
   ctx.stroke();
 
-  const ft = fitTitle(ctx, slide.title || '', tb.w, isLongTitle ? 5 : 4, layout.titleSize, 28, fontCfg.titleFont, fontCfg.uppercase);
+  const ft = fitTitle(ctx, slide.title || '', tb.w, isLongTitle ? 5 : 4, layout.titleSize, 24, fontCfg.titleFont, fontCfg.uppercase);
   ctx.fillStyle = T.ink;
   ctx.font = `${weight} ${ft.size}px ${fontCfg.titleFont}`;
   const titleStartY = tb.y + 38 + ft.size;
   ft.lines.forEach((l, i) => ctx.fillText(l, tb.x, titleStartY + i * (ft.size * layout.lineHeight), tb.w));
-  let curY = titleStartY + ft.lines.length * (ft.size * layout.lineHeight) + 28;
+  let curY = titleStartY + ft.lines.length * (ft.size * layout.lineHeight) + 24;
 
-  if (slide.caption) {
+  if (slide.caption && !isDuplicateCaption(slide.title, slide.caption)) {
+    const availH = Math.max(80, H - curY - 96);
+    const body = fitBodyText(ctx, slide.caption, tb.w, availH, isWide ? 24 : 22, 16, '400', 'Inter, sans-serif', 1.4);
     ctx.fillStyle = T.muted;
-    ctx.font = `400 ${isWide ? 24 : 24}px Inter, sans-serif`;
-    const capLines = wrapText(ctx, slide.caption, tb.w, 6);
-    capLines.forEach((l, i) => ctx.fillText(l, tb.x, curY + i * 36, tb.w));
-    curY += capLines.length * 36 + 24;
+    ctx.font = `400 ${body.size}px Inter, sans-serif`;
+    body.lines.forEach((l, i) => ctx.fillText(l, tb.x, curY + i * body.lineHeight, tb.w));
+    curY += body.lines.length * body.lineHeight + 20;
   }
 
   if (slide.leftCol || slide.rightCol) {
@@ -1618,14 +1629,19 @@ export async function renderSlideToCanvas(canvas, slide, index, total, meta = {}
       const img = preloadedImg;
       if (img) drawStyledCoverImage(ctx, img, vx, vy, vw, vh, cornerCfg.r, styleId, T, layout.focal, layout.overlay);
       else {
-        ctx.fillStyle = T.soft;
-        roundRect(ctx, vx, vy, vw, vh, cornerCfg.r); ctx.fill();
-        if (T.isExec) { ctx.strokeStyle = T.line; ctx.lineWidth = 1; ctx.strokeRect(vx + 0.5, vy + 0.5, vw - 1, vh - 1); }
-        ctx.fillStyle = T.muted;
-        ctx.textAlign = 'center';
-        ctx.font = '600 24px Inter, sans-serif';
-        ctx.fillText(slide.loading ? 'Génération en cours…' : 'Photo libre, Radar ou Graphique', vx + vw / 2, vy + vh / 2, vw - 48);
-        ctx.textAlign = 'left';
+        if (!T.isExec) {
+          ctx.fillStyle = T.soft;
+          roundRect(ctx, vx, vy, vw, vh, cornerCfg.r); ctx.fill();
+        } else {
+          ctx.strokeStyle = T.line; ctx.lineWidth = 1; ctx.strokeRect(vx + 0.5, vy + 0.5, vw - 1, vh - 1);
+        }
+        if (slide.loading) {
+          ctx.fillStyle = T.muted;
+          ctx.textAlign = 'center';
+          ctx.font = '600 24px Inter, sans-serif';
+          ctx.fillText('Génération en cours…', vx + vw / 2, vy + vh / 2, vw - 48);
+          ctx.textAlign = 'left';
+        }
       }
     }
     drawAttributionFooter(ctx, slide, T, W, H, M);
@@ -1634,7 +1650,7 @@ export async function renderSlideToCanvas(canvas, slide, index, total, meta = {}
 
   // 4:5 LinkedIn Carousel layout
   ctx.fillStyle = T.ink;
-  const ft = fitTitle(ctx, slide.title || '', W - M * 2, isLongTitle ? 3 : 2, layout.titleSize, 36, fontCfg.titleFont, fontCfg.uppercase);
+  const ft = fitTitle(ctx, slide.title || '', W - M * 2, isLongTitle ? 3 : 2, layout.titleSize, 26, fontCfg.titleFont, fontCfg.uppercase);
   ctx.textAlign = titleAlign;
   const tx = titleAlign === 'center' ? W / 2 : M;
   ft.lines.forEach((l, i) => ctx.fillText(l, tx, 162 + i * (ft.size * layout.lineHeight), W - M * 2));
@@ -1675,15 +1691,13 @@ export async function renderSlideToCanvas(canvas, slide, index, total, meta = {}
         ctx.fillStyle = T.soft;
         roundRect(ctx, padX, stageY, W - padX * 2, stageH, rad); ctx.fill();
       }
-      ctx.fillStyle = T.muted;
-      ctx.textAlign = 'center';
-      ctx.font = '600 24px Inter, sans-serif';
-      ctx.fillText(slide.loading ? 'Génération du visuel…' : 'Visuel / Chiffre clé', W / 2, stageY + stageH / 2 - 14, W - 96);
-      if (slide.visualMetaphor) {
-        ctx.font = '500 22px Inter, sans-serif';
-        wrapText(ctx, slide.visualMetaphor, W - 160, 3).forEach((l, k) => ctx.fillText(l, W / 2, stageY + stageH / 2 + 28 + k * 30));
+      if (slide.loading) {
+        ctx.fillStyle = T.muted;
+        ctx.textAlign = 'center';
+        ctx.font = '600 24px Inter, sans-serif';
+        ctx.fillText('Génération du visuel…', W / 2, stageY + stageH / 2 - 14, W - 96);
+        ctx.textAlign = 'left';
       }
-      ctx.textAlign = 'left';
     }
   }
 

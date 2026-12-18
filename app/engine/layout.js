@@ -100,6 +100,16 @@ export function kindToFamily(kind) {
   return f ? f.name : 'Composition éditoriale';
 }
 
+export function hasCycleSteps(slide = {}) {
+  const txt = String(`${slide.title || ''} ${slide.caption || ''} ${(slide.pillars || []).join(' ')}`)
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (/\b(cycle|boucle)\b/.test(txt)) return true;
+  const hits = ['planifi', 'agi', 'verifi', 'corrig', 'adapt'].filter(k => txt.includes(k));
+  return hits.length >= 2;
+}
+
 export function familyToKind(familyName, slide = {}) {
   const norm = String(familyName || '').toLowerCase();
   if (norm.includes('photographie immersive')) return slide.kind === 'cover' ? 'cover' : 'photo';
@@ -113,7 +123,7 @@ export function familyToKind(familyName, slide = {}) {
     if (['radar', 'bar', 'line', 'donut'].includes(slide.kind)) return slide.kind;
     return slide.analysis?.chartSubtype || 'bar';
   }
-  if (norm.includes('processus')) return slide.kind === 'cycle' ? 'cycle' : 'timeline';
+  if (norm.includes('processus')) return (slide.kind === 'cycle' && hasCycleSteps(slide)) || hasCycleSteps(slide) ? 'cycle' : 'timeline';
   if (norm.includes('schéma') || norm.includes('schema')) return slide.kind === 'infographic' ? 'infographic' : 'pillars';
   if (norm.includes('citation')) return 'quote';
   if (norm.includes('éditoriale') || norm.includes('editoriale')) return slide.kind === 'closing' ? 'closing' : 'typo';

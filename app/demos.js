@@ -105,7 +105,7 @@ function makeMeta(spec, format) {
   };
 }
 
-async function resolveSlideImageReal(slide, layout, useGemini, signal) {
+async function resolveSlideImageReal(slide, layout, useGemini, signal, usedUrls = null) {
   if (NON_IMAGE_KINDS.has(slide.kind)) {
     return { status: 'non-image' };
   }
@@ -154,7 +154,12 @@ async function resolveSlideImageReal(slide, layout, useGemini, signal) {
   const candidates = [
     ...(ov.status === 'fulfilled' ? ov.value : []),
     ...(wm.status === 'fulfilled' ? wm.value : [])
-  ];
+  ].filter(c => {
+    if (!(usedUrls instanceof Set)) return true;
+    const u1 = String(c?.url || '').trim();
+    const u2 = String(c?.sourceUrl || '').trim();
+    return (!u1 || !usedUrls.has(u1)) && (!u2 || !usedUrls.has(u2));
+  });
 
   if (!candidates.length) {
     return { status: 'concept-c', query, bestScore: 0, reason: 'Aucun candidat trouvé' };
@@ -168,6 +173,10 @@ async function resolveSlideImageReal(slide, layout, useGemini, signal) {
     const safeUrl = await urlToSafeDataUrl(cand.url, cand.thumb || '', signal);
     if (!safeUrl) continue;
     slide.image = await compressImageDataUrl(safeUrl);
+    if (usedUrls instanceof Set) {
+      if (cand.url) usedUrls.add(String(cand.url).trim());
+      if (cand.sourceUrl) usedUrls.add(String(cand.sourceUrl).trim());
+    }
     slide.imageMeta = {
       source: cand.source || 'stock',
       creator: cand.creator || 'Auteur inconnu',
@@ -342,11 +351,12 @@ $('btn-run-demos').addEventListener('click', async () => {
         : generateLocalStoryboard({ idea: spec.idea, audience: spec.audience, objective: 'expliquer', tone: 'sobre', pageCount: spec.pages, imageStyle: 'photoreal' }).slides;
 
       const photoLogs = [];
+      const usedUrls = new Set();
       for (let si = 0; si < slides.length; si++) {
         const s = slides[si];
         setProgress(basePct + ((si + 0.5) / slides.length) * 7, `Projet ${spec.n}/10 · Slide ${si + 1}/${slides.length}…`);
         const layout = computeSlideLayout(s, '4:5', 'executif');
-        const res = await resolveSlideImageReal(s, layout, useGemini);
+        const res = await resolveSlideImageReal(s, layout, useGemini, undefined, usedUrls);
         if (res.status === 'concept-c' && s.kind !== 'metrics') {
           s.kind = 'typo';
           if (s.concepts?.[2]) {

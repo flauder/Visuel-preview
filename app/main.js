@@ -557,6 +557,7 @@ async function generateAllMissingImages() {
   setStatus('stage3-status', '');
 
   let done = 0;
+  const usedUrls = new Set(state.slides.map(sl => sl.imageMeta?.sourceUrl).filter(Boolean));
   try {
     for (const { s, i } of targets) {
       if (state.stopRequested || genAbort.signal.aborted || deckVersion !== myDeckVersion) break;
@@ -596,7 +597,8 @@ async function generateAllMissingImages() {
         } else {
           const sel = await selectBestImage(activeConcept || { visualQuery: s.analysis?.visualQuery || '' }, s.analysis || {}, layout, {
             fetchCandidates: q => searchFreePhotosMulti(q, 0, genAbort.signal),
-            downloadSafe: (u, t) => urlToSafeDataUrl(u, t, genAbort.signal)
+            downloadSafe: (u, t) => urlToSafeDataUrl(u, t, genAbort.signal),
+            usedUrls
           });
           if (deckVersion !== myDeckVersion || state.slides[i] !== s) break;
           if (!sel.ok && sel.fallbackConceptC) {
@@ -769,11 +771,40 @@ $('btn-analyze').addEventListener('click', async () => {
   state.idea = idea;
   state.author = $('author-input').value.trim();
   $('btn-analyze').disabled = true;
-  setStatus('stage1-status', getGeminiKey() ? 'Votre Directeur Artistique analyse votre idée…' : 'Structuration locale en cours…');
+  setStatus('stage1-status', getGeminiKey() ? 'Votre Directeur Artistique analyse votre idée…' : 'Analyse sémantique & 3 concepts en cours…');
   try {
-    const res = await analyzeWithDA({ idea, audience: state.audience, format: state.format, pageCount: state.pageCount, imageStyle: state.imageStyle });
+    const res = await analyzeWithDA({
+      idea,
+      audience: effectiveAudience(),
+      objective: state.objective,
+      tone: state.tone,
+      format: state.format,
+      pageCount: state.pageCount,
+      imageStyle: state.imageStyle
+    });
     bumpDeckVersion();
     clearImgCache();
+    // Appliquer les consignes détectées dans le brief (Public, Direction artistique, Format, Ton, Objectif, Pages, Auteur)
+    const p = res.parsedParams || {};
+    if (p.audience) state.audience = p.audience;
+    if (p.format) state.format = p.format;
+    if (p.tone) state.tone = p.tone;
+    if (p.objective) state.objective = p.objective;
+    if (p.pageCount) state.pageCount = p.pageCount;
+    if (p.author && !state.author) {
+      state.author = p.author;
+      $('author-input').value = p.author;
+    }
+    if (p.universeId) {
+      const u = getUniverse(p.universeId);
+      state.universeId = u.id;
+      state.themeId = u.themeId;
+      state.visualStyle = u.visualStyle;
+      state.fontStyle = u.fontStyle;
+      state.bgTexture = u.bgTexture;
+      state.corners = u.corners;
+      state.titleAlign = u.titleAlign;
+    }
     state.theme = res.theme || idea.slice(0, 48);
     state.diagnostic = normalizeDiagnostic(res.diagnostic || { summary: res.summary, tips: res.tips, spokenReply: res.spokenReply });
     state.slides = res.slides.map(s => normalizeSlide({ ...s, image: '' }));
