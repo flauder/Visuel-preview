@@ -100,13 +100,89 @@ export function kindToFamily(kind) {
   return f ? f.name : 'Composition éditoriale';
 }
 
+export function resolvePalette(settings = {}) {
+  const raw = String(`${settings?.colors || ''} ${settings?.artDirection || ''} ${settings?.style || ''}`)
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  const has = kw => raw.includes(kw);
+
+  // Résolution des couleurs nommées en français (la DA du brief prime sur l'univers par défaut)
+  let bg = null;
+  let ink = null;
+  let accent = null;
+  let themeId = null;
+
+  if (has('ivoire') || has('creme') || has('beige')) bg = '#FAF7F2';
+  else if (has('blanc')) bg = '#FFFFFF';
+  else if (has('sable')) bg = '#FBF6EE';
+  else if (has('noir') || has('carbone') || has('anthracite')) bg = '#0b0b0a';
+
+  if (has('bleu nuit') || has('marine')) ink = '#0A1130';
+  else if ((has('anthracite') || has('gris fonce')) && bg && bg !== '#0b0b0a') ink = '#1C1E21';
+  else if (has('noir') && bg && bg !== '#0b0b0a') ink = '#0b0b0a';
+
+  if (has('bleu electrique') || has('bleu vif') || has('cobalt')) accent = '#155EEF';
+  else if (has('champagne') || has('dore')) accent = '#b9a27a';
+  else if (has('terracotta') || has('orange')) accent = '#C2410C';
+  else if (has('vert') || has('emeraude') || has('sauge')) accent = '#15803D';
+  else if (has('bordeaux') || has('grenat')) accent = '#9F1239';
+  else if (has('lavande') || has('violet')) accent = '#6D28D9';
+  else if (has('corail') || has('rouge')) accent = '#E11D48';
+  else if (has('bleu') && !has('bleu nuit')) accent = '#155EEF';
+
+  if (bg || ink || accent) {
+    // Cas précis ivoire + bleu nuit + bleu électrique -> thème ivory exact (zéro terracotta/orange)
+    if (bg === '#FAF7F2' && (!ink || ink === '#0A1130') && (!accent || accent === '#155EEF')) {
+      themeId = 'ivory';
+    } else if (bg === '#FFFFFF' && (!accent || accent === '#155EEF')) {
+      themeId = 'pure';
+    } else if (bg === '#0b0b0a' && (!accent || accent === '#b9a27a')) {
+      themeId = 'executif';
+    }
+    const isDark = bg === '#0b0b0a';
+    const finalBg = bg || (isDark ? '#0b0b0a' : '#FAF7F2');
+    const finalInk = ink || (isDark ? '#ece8e1' : '#0A1130');
+    const finalAccent = accent || (isDark ? '#b9a27a' : '#155EEF');
+    return {
+      fromBrief: true,
+      themeId: themeId || (isDark ? 'executif' : 'ivory'),
+      bg: finalBg,
+      surface: isDark ? '#121210' : '#FFFFFF',
+      soft: isDark ? '#161614' : '#F1ECE2',
+      ink: finalInk,
+      muted: isDark ? '#b9b5ae' : '#5B647A',
+      secondary: isDark ? '#86827b' : '#64748B',
+      line: isDark ? '#2b2a27' : '#E5DEC9',
+      accent: finalAccent,
+      accentLight: isDark ? finalAccent : '#60A5FA',
+      darkBar: isDark ? '#0b0b0a' : finalInk,
+      darkText: isDark ? '#ece8e1' : '#FFFFFF',
+      pastels: isDark
+        ? ['#141412', '#141412', '#141412', '#141412']
+        : ['#FFFFFF', '#F3F6FD', '#F6F3EC', '#EEF2FA'],
+      pills: isDark
+        ? ['#1f1e1b', '#1f1e1b', '#1f1e1b', '#1f1e1b']
+        : ['#DBEAFE', '#E8EEF9', '#ECE6D8', '#E0E7FF'],
+      isExec: isDark && finalAccent === '#b9a27a'
+    };
+  }
+
+  // Repli sur l'univers choisi
+  const u = getUniverse(settings?.universeId || 'executif');
+  return { fromBrief: false, themeId: u.themeId };
+}
+
 export function hasCycleSteps(slide = {}) {
-  const txt = String(`${slide.title || ''} ${slide.caption || ''} ${(slide.pillars || []).join(' ')}`)
+  if (Array.isArray(slide?.cycleSteps) && slide.cycleSteps.length >= 3) return true;
+  if (Array.isArray(slide?.analysis?.cycleSteps) && slide.analysis.cycleSteps.length >= 3) return true;
+  const txt = String(`${slide.title || ''} ${slide.caption || ''} ${slide.visualDirective || ''} ${(slide.pillars || []).join(' ')}`)
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
   if (/\b(cycle|boucle)\b/.test(txt)) return true;
-  const hits = ['planifi', 'agi', 'verifi', 'corrig', 'adapt'].filter(k => txt.includes(k));
+  const hits = ['observ', 'planifi', 'agi', 'verifi', 'corrig', 'adapt'].filter(k => txt.includes(k));
   return hits.length >= 2;
 }
 
@@ -227,22 +303,23 @@ export function computeSlideLayout(slide = {}, format = '4:5', universeId = 'exe
     };
     overlay = 'scrim';
   } else if (kind === 'photo-round') {
-    // Image et texte côte à côte : image 6 à 7 colonnes à gauche, texte à droite (4:5 et 16:9)
+    // Image et texte côte à côte : image 6 à 7 colonnes à gauche (ou à droite si sideFlip) en 4:5 et 16:9
     const imgCols = isWide ? (isLongTitle ? 6 : 7) : 6;
     const textCols = 12 - imgCols;
+    const flipped = !!(slide.sideFlip || slide.layout?.sideFlip);
     imageBox = {
-      startCol: 0,
+      startCol: flipped ? textCols : 0,
       spanCols: imgCols,
-      x: colX(0),
+      x: colX(flipped ? textCols : 0),
       y: marginTop + 56,
       w: colSpanW(imgCols),
       h: H - marginTop - marginBottom - 76,
       share: Math.round((imgCols / 12) * 100)
     };
     textBox = {
-      startCol: imgCols,
+      startCol: flipped ? 0 : imgCols,
       spanCols: textCols,
-      x: colX(imgCols),
+      x: colX(flipped ? 0 : imgCols),
       y: marginTop + 88,
       w: colSpanW(textCols),
       h: H - marginTop - marginBottom - 110

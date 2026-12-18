@@ -9,8 +9,8 @@ import { saveProjectState, loadProjectState, compressImageDataUrl } from './stor
 import { normalizeSlide, normalizeDiagnostic, normalizeDeckPayload, safeJsonParse, MAX_IMPORTED_SLIDES } from './engine/normalize.js';
 import { preloadLexicon, hashSlideText } from './engine/semantic.js';
 import { analyzeDeck } from './engine/narrative.js';
-import { preloadMetaphors, generateConceptsForDeck } from './engine/creative.js';
-import { getUniverse, familyToKind, computeSlideLayout } from './engine/layout.js';
+import { preloadMetaphors, generateConceptsForDeck, buildThreeDirections } from './engine/creative.js';
+import { getUniverse, familyToKind, computeSlideLayout, resolvePalette } from './engine/layout.js';
 import { selectBestImage, isImageStale, computeAspectRatioForBox } from './engine/visual.js';
 
 preloadLexicon().catch(() => {});
@@ -19,7 +19,7 @@ preloadMetaphors().catch(() => {});
 const CHART_KINDS = ['radar', 'bar', 'line', 'donut'];
 const LIST_KINDS = ['pillars', 'timeline'];
 const QUOTE_KINDS = ['quote', 'infographic'];
-const NON_IMAGE_KINDS = ['cycle', 'pillars', 'timeline', 'split', 'quote', 'infographic', 'typo', ...CHART_KINDS];
+const NON_IMAGE_KINDS = ['cycle', 'pillars', 'timeline', 'split', 'quote', 'infographic', 'typo', 'closing', ...CHART_KINDS];
 const $ = id => document.getElementById(id);
 const escapeHtml = s => String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 
@@ -49,6 +49,7 @@ const state = {
   imageStyle: 'photoreal',
   universeId: 'executif',
   themeId: 'executif',
+  customPalette: null,
   visualStyle: 'editorial',
   fontStyle: 'serif-exec',
   bgTexture: 'solid',
@@ -60,6 +61,8 @@ const state = {
   theme: '',
   voiceReadout: true,
   diagnostic: null,
+  directions: [],
+  activeDirection: 0,
   slides: [],
   active: 0,
   generating: false,
@@ -100,6 +103,7 @@ const meta = () => ({
   tagline: state.tagline,
   universeId: state.universeId,
   themeId: state.themeId,
+  customPalette: state.customPalette,
   visualStyle: state.visualStyle,
   fontStyle: state.fontStyle,
   bgTexture: state.bgTexture,
@@ -498,6 +502,99 @@ function syncSlideEditors(s) {
   }
 }
 
+let dirCardsToken = 0;
+
+function syncDirectionCardsState() {
+  $('direction-cards')?.querySelectorAll('.direction-card').forEach((b, i) => {
+    b.setAttribute('aria-pressed', String(i === state.activeDirection));
+  });
+}
+
+async function renderDirectionCards() {
+  const wrap = $('direction-cards-wrap');
+  const box = $('direction-cards');
+  if (!wrap || !box) return;
+  const dirs = Array.isArray(state.directions) ? state.directions : [];
+  if (dirs.length < 2) {
+    wrap.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+  wrap.classList.remove('hidden');
+  const badge = $('direction-palette-badge');
+  if (badge) {
+    badge.textContent = state.customPalette?.fromBrief
+      ? `Palette du brief (${state.customPalette.bg} · ${state.customPalette.ink} · ${state.customPalette.accent})`
+      : `Palette partagée · ${THEMES[state.themeId]?.label || state.themeId}`;
+  }
+
+  const token = ++dirCardsToken;
+  const isWide = state.format === '16:9';
+  box.innerHTML = dirs.map((d, idx) => `
+    <button type="button" class="direction-card" data-dir="${idx}" aria-pressed="${idx === state.activeDirection}">
+      <strong>${escapeHtml(d.label || `Direction ${idx + 1}`)}</strong>
+      <small>${escapeHtml(d.desc || '')}</small>
+      <div class="direction-thumbs" data-dir-thumbs="${idx}"></div>
+    </button>
+  `).join('');
+
+  const tmp = document.createElement('canvas');
+  try {
+    for (let di = 0; di < dirs.length; di++) {
+      if (token !== dirCardsToken) return;
+      const d = dirs[di];
+      const dSlides = Array.isArray(d.slides) ? d.slides : [];
+      const sampleIndices = [0, Math.min(2, Math.max(0, dSlides.length - 1)), Math.max(0, dSlides.length - 1)]
+        .filter((v, i, a) => a.indexOf(v) === i)
+        .slice(0, 3);
+      const dMeta = {
+        ...meta(),
+        fontStyle: d.fontStyle || state.fontStyle,
+        visualStyle: d.visualStyle || state.visualStyle,
+        titleAlign: d.titleAlign || state.titleAlign,
+        scale: 0.22
+      };
+      const holder = box.querySelector(`[data-dir-thumbs="${di}"]`);
+      if (!holder) continue;
+      for (const si of sampleIndices) {
+        if (token !== dirCardsToken) return;
+        const slide = dSlides[si];
+        if (!slide) continue;
+        await renderSlideToCanvas(tmp, slide, si, dSlides.length, dMeta);
+        if (token !== dirCardsToken) return;
+        const img = document.createElement('img');
+        img.className = 'direction-thumb' + (isWide ? ' wide' : '');
+        img.alt = `${d.shortLabel || 'Direction'} — Page ${si + 1}`;
+        img.src = tmp.toDataURL('image/jpeg', 0.45);
+        holder.appendChild(img);
+      }
+    }
+  } finally {
+    tmp.width = 0; tmp.height = 0;
+  }
+}
+
+async function switchDirection(idx) {
+  const dirs = Array.isArray(state.directions) ? state.directions : [];
+  if (idx < 0 || idx >= dirs.length) return;
+  if (state.directions[state.activeDirection]) {
+    state.directions[state.activeDirection].slides = state.slides;
+  }
+  state.activeDirection = idx;
+  const d = dirs[idx];
+  state.slides = Array.isArray(d.slides) ? d.slides : state.slides;
+  if (d.fontStyle) state.fontStyle = d.fontStyle;
+  if (d.visualStyle) state.visualStyle = d.visualStyle;
+  if (d.titleAlign) state.titleAlign = d.titleAlign;
+  clampActive();
+  syncDirectionCardsState();
+  syncVStylePills();
+  syncDesignPills();
+  saveLocal(true);
+  await renderStudio(true);
+  setStatus('stage3-status', `${d.label} appliquée sur tout le deck.`, 'ok');
+}
+
 async function renderStudio(rebuildThumbs = false) {
   if (!state.slides.length) return;
   clampActive();
@@ -528,8 +625,13 @@ async function renderStudio(rebuildThumbs = false) {
 
   await renderSlideToCanvas($('slide-canvas'), s, activeIdx, state.slides.length, meta());
   if (tok !== studioRenderToken) return;
-  if (rebuildThumbs || $('thumbs').children.length !== state.slides.length) renderThumbs();
-  else syncThumbSelection();
+  if (rebuildThumbs || $('thumbs').children.length !== state.slides.length) {
+    renderThumbs();
+    renderDirectionCards();
+  } else {
+    syncThumbSelection();
+    syncDirectionCardsState();
+  }
 }
 
 function setProjectSwitchLocked(locked) {
@@ -557,7 +659,15 @@ async function generateAllMissingImages() {
   setStatus('stage3-status', '');
 
   let done = 0;
-  const usedUrls = new Set(state.slides.map(sl => sl.imageMeta?.sourceUrl).filter(Boolean));
+  const usedUrls = new Set();
+  for (const sl of state.slides) {
+    if (sl?.imageMeta?.sourceUrl) usedUrls.add(sl.imageMeta.sourceUrl);
+  }
+  for (const dir of (state.directions || [])) {
+    for (const sl of (dir?.slides || [])) {
+      if (sl?.imageMeta?.sourceUrl) usedUrls.add(sl.imageMeta.sourceUrl);
+    }
+  }
   try {
     for (const { s, i } of targets) {
       if (state.stopRequested || genAbort.signal.aborted || deckVersion !== myDeckVersion) break;
@@ -682,12 +792,17 @@ function loadDemo() {
     { kind: 'metrics', title: 'Qu’est-ce que ça\nvous rapporte ?', caption: '30 minutes gagnées sur vos e-mails. À comparer au coût des tokens.', leftCol: '45 min | Sans agent', rightCol: '15 min | Avec agent et relecture', dataSource: 'user', visualMetaphor: 'Deux chronomètres bleu nuit côte à côte à 45 min et 15 min.', imagePrompt: 'Minimalist 3D studio render of two matte deep navy analog stopwatches side by side on a warm cream stone surface, electric blue dials showing 45 minutes and 15 minutes, soft natural shadows' },
     { kind: 'closing', title: 'À vous de jouer.', caption: 'Répondez en commentaire.', visualMetaphor: 'Post-it jaune entouré de 4 tâches automatisables sur mur crème.', imagePrompt: 'Ultra photorealistic warm cream wall with sunlit plant shadows, minimalist arrangement of one large yellow sticky note surrounded by four small pastel blue and cream blank sticky notes, clean studio photo, no text' }
   ], { theme: state.theme, audience: effectiveAudience(), objective: state.objective, tone: state.tone });
-  state.slides = generateConceptsForDeck(state.slides, { theme: state.theme, audience: effectiveAudience(), objective: state.objective, tone: state.tone });
+  const demoCtx = { theme: state.theme, audience: effectiveAudience(), objective: state.objective, tone: state.tone };
+  const baseDemoSlides = generateConceptsForDeck(state.slides, demoCtx);
+  state.customPalette = null;
+  state.directions = buildThreeDirections(baseDemoSlides, demoCtx, resolvePalette({ universeId: state.universeId }));
+  state.activeDirection = 0;
+  state.slides = state.directions[0].slides;
   state.active = 0;
   saveLocal(true);
   renderDaBox();
   goStep(3);
-  setStatus('stage3-status', 'Exemple chargé (7 pages) !', 'ok');
+  setStatus('stage3-status', 'Exemple chargé (7 pages · 3 directions) !', 'ok');
 }
 
 /* ---------- Init & Event Bindings ---------- */
@@ -772,7 +887,7 @@ $('btn-analyze').addEventListener('click', async () => {
   state.idea = idea;
   state.author = $('author-input').value.trim();
   $('btn-analyze').disabled = true;
-  setStatus('stage1-status', getGeminiKey() ? 'Votre Directeur Artistique analyse votre idée…' : 'Analyse sémantique & 3 concepts en cours…');
+  setStatus('stage1-status', getGeminiKey() ? 'Votre Directeur Artistique analyse votre idée…' : 'Analyse sémantique & 3 directions en cours…');
   try {
     const res = await analyzeWithDA({
       idea,
@@ -806,9 +921,25 @@ $('btn-analyze').addEventListener('click', async () => {
       state.corners = u.corners;
       state.titleAlign = u.titleAlign;
     }
+    // La palette du brief prime toujours sur l'univers par défaut (Règle 14)
+    if (res.palette?.fromBrief) {
+      state.customPalette = res.palette;
+      if (res.palette.themeId) state.themeId = res.palette.themeId;
+    } else {
+      state.customPalette = null;
+    }
     state.theme = res.theme || idea.slice(0, 48);
     state.diagnostic = normalizeDiagnostic(res.diagnostic || { summary: res.summary, tips: res.tips, spokenReply: res.spokenReply });
-    state.slides = res.slides.map(s => normalizeSlide({ ...s, image: '' }));
+    const dirs = Array.isArray(res.directions) && res.directions.length
+      ? res.directions.map(d => ({ ...d, slides: (d.slides || []).map(sl => normalizeSlide({ ...sl, image: '' })) }))
+      : [];
+    state.directions = dirs;
+    state.activeDirection = 0;
+    state.slides = dirs[0]?.slides || res.slides.map(s => normalizeSlide({ ...s, image: '' }));
+    if (dirs[0]) {
+      if (dirs[0].fontStyle) state.fontStyle = dirs[0].fontStyle;
+      if (dirs[0].titleAlign) state.titleAlign = dirs[0].titleAlign;
+    }
     state.active = 0;
     saveLocal(true);
     setStatus('stage1-status', '');
@@ -840,7 +971,12 @@ $('btn-refine').addEventListener('click', async () => {
     clearImgCache();
     state.theme = res.theme || state.theme;
     state.diagnostic = normalizeDiagnostic(res.diagnostic || { summary: res.summary, tips: res.tips, spokenReply: res.spokenReply });
-    state.slides = res.slides.map(s => normalizeSlide({ ...s, image: '' }));
+    const dirs = Array.isArray(res.directions) && res.directions.length
+      ? res.directions.map(d => ({ ...d, slides: (d.slides || []).map(sl => normalizeSlide({ ...sl, image: '' })) }))
+      : [];
+    state.directions = dirs;
+    state.activeDirection = 0;
+    state.slides = dirs[0]?.slides || res.slides.map(s => normalizeSlide({ ...s, image: '' }));
     state.active = 0;
     $('da-refine-input').value = '';
     saveLocal(true);
@@ -894,6 +1030,7 @@ $('theme-pills').addEventListener('click', async e => {
   const b = e.target.closest('.theme-btn');
   if (!b || !THEMES[b.dataset.theme]) return;
   state.themeId = b.dataset.theme;
+  state.customPalette = null;
   syncThemePills();
   saveLocal(true);
   await renderStudio(true);
@@ -951,13 +1088,23 @@ $('shape-pills').addEventListener('click', async e => {
   saveLocal();
 });
 
-// 5 Graphic Universes (1 clic, EF-14)
+// 3 Complete Deck Directions (1 clic bascule tout le deck, Critère 25)
+$('direction-cards')?.addEventListener('click', async e => {
+  const b = e.target.closest('.direction-card');
+  if (!b) return;
+  const idx = Number(b.dataset.dir);
+  if (Number.isNaN(idx)) return;
+  await switchDirection(idx);
+});
+
+// 5 Graphic Universes (1 clic, EF-14 — mode expert)
 $('universe-cards')?.addEventListener('click', async e => {
   const b = e.target.closest('.ver-card');
   const u = b && getUniverse(b.dataset.universe);
   if (!b || !u) return;
   state.universeId = u.id;
   state.themeId = u.themeId;
+  state.customPalette = null;
   state.visualStyle = u.visualStyle;
   state.fontStyle = u.fontStyle;
   state.bgTexture = u.bgTexture;

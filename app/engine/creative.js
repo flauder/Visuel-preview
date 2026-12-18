@@ -224,3 +224,122 @@ export function generateConceptsForDeck(slides = [], context = {}) {
     };
   });
 }
+
+export const DECK_DIRECTIONS = [
+  {
+    id: 'metaphor',
+    index: 0,
+    label: 'Direction 1 — Métaphore',
+    shortLabel: 'Métaphore',
+    desc: 'Photos pleine page, scènes symboliques, serif éditoriale',
+    fontStyle: 'serif-exec',
+    visualStyle: 'editorial',
+    titleAlign: 'left',
+    conceptIndex: 0
+  },
+  {
+    id: 'real',
+    index: 1,
+    label: 'Direction 2 — Réel',
+    shortLabel: 'Réel',
+    desc: 'Situations terrain, côte à côte alterné gauche/droite, sans-serif',
+    fontStyle: 'modern',
+    visualStyle: 'editorial',
+    titleAlign: 'left',
+    conceptIndex: 1
+  },
+  {
+    id: 'typo',
+    index: 2,
+    label: 'Direction 3 — Typographique',
+    shortLabel: 'Typographique',
+    desc: 'Titres monumentaux, schémas pleine largeur, sans photo',
+    fontStyle: 'serif-exec',
+    visualStyle: 'editorial',
+    titleAlign: 'center',
+    conceptIndex: 2
+  }
+];
+
+function isMandatoryStructuralKind(kind) {
+  return ['cycle', 'pillars', 'timeline', 'radar', 'bar', 'line', 'donut', 'quote', 'closing', 'infographic'].includes(kind);
+}
+
+/**
+ * Cause E (19-22): Construit trois decks complets et visuellement distincts (Métaphore, Réel, Typographique)
+ * partageant la même palette du brief mais différant par la composition, la typographie, le rythme et les requêtes d'images.
+ */
+export function buildThreeDirections(baseSlides = [], context = {}, palette = null) {
+  const enriched = generateConceptsForDeck(baseSlides, context);
+  const lastIdx = enriched.length - 1;
+
+  return DECK_DIRECTIONS.map(dir => {
+    let prevKinds = [];
+    const slides = enriched.map((s, idx) => {
+      const clone = {
+        ...s,
+        pillars: Array.isArray(s.pillars) ? [...s.pillars] : [],
+        cycleSteps: Array.isArray(s.cycleSteps) ? [...s.cycleSteps] : (Array.isArray(s.analysis?.cycleSteps) ? [...s.analysis.cycleSteps] : undefined),
+        concepts: Array.isArray(s.concepts) ? s.concepts.map(c => ({ ...c })) : [],
+        image: '',
+        imageMeta: undefined
+      };
+
+      const mandatory = isMandatoryStructuralKind(clone.kind);
+      let nextKind = clone.kind;
+      let conceptIdx = dir.conceptIndex;
+      let sideFlip = false;
+
+      if (dir.id === 'metaphor') {
+        if (!mandatory) {
+          if (idx === 0) nextKind = 'cover';
+          else if (idx === lastIdx && enriched.length > 1) nextKind = 'closing';
+          else if (prevKinds.length >= 2 && prevKinds[prevKinds.length - 1] === 'photo' && prevKinds[prevKinds.length - 2] === 'photo') {
+            // Rythme : alternance photo pleine page / respiration typographique (jamais 3 identiques consécutives)
+            nextKind = 'typo';
+            conceptIdx = 2;
+          } else {
+            nextKind = 'photo';
+            conceptIdx = 0;
+          }
+        }
+      } else if (dir.id === 'real') {
+        if (!mandatory) {
+          if (idx === lastIdx && enriched.length > 1) nextKind = 'closing';
+          else {
+            nextKind = 'photo-round';
+            sideFlip = idx % 2 === 1;
+            conceptIdx = 1;
+          }
+        } else if (clone.kind === 'pillars' && idx % 2 === 1) {
+          sideFlip = true;
+        }
+      } else {
+        // Direction 3 — Typographique : aucune photo, titres monumentaux et schémas pleine largeur
+        if (!mandatory) {
+          nextKind = idx === lastIdx && enriched.length > 1 ? 'closing' : 'typo';
+        }
+        conceptIdx = 2;
+      }
+
+      prevKinds.push(nextKind);
+      const chosenConcept = clone.concepts[conceptIdx] || clone.concepts[0];
+      return {
+        ...clone,
+        kind: nextKind,
+        sideFlip,
+        directionId: dir.id,
+        conceptChosen: { index: conceptIdx, chosenBy: 'auto' },
+        imagePrompt: dir.id === 'typo' ? '' : (chosenConcept?.imagePrompt || clone.imagePrompt || ''),
+        why: chosenConcept?.why || clone.why || ''
+      };
+    });
+
+    return {
+      ...dir,
+      palette: palette || null,
+      slides
+    };
+  });
+}
+

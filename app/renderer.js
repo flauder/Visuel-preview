@@ -129,7 +129,12 @@ function wrapTextInfo(ctx, text, maxW, maxLines = 4) {
   const out = [];
   let truncated = false;
   for (const para of paragraphs) {
-    const words = para.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+    const cleanPara = para
+      .replace(/[ \t]+/g, ' ')
+      .trim()
+      .replace(/ ([?!:;»])/g, '\u00A0$1')
+      .replace(/([«]) /g, '$1\u00A0');
+    const words = cleanPara.split(' ').filter(Boolean);
     if (!words.length) continue;
     let line = '';
     for (const w of words) {
@@ -212,7 +217,7 @@ function drawCoverImage(ctx, img, x, y, w, h, radius = 0, focal = { fx: 0.5, fy:
   ctx.restore();
 }
 
-function drawCycleDiagram(ctx, x, y, w, h, T) {
+function drawCycleDiagram(ctx, x, y, w, h, T, steps = null) {
   const exec = !!T.isExec;
   if (exec) {
     ctx.strokeStyle = T.line || '#2b2a27';
@@ -222,8 +227,11 @@ function drawCycleDiagram(ctx, x, y, w, h, T) {
     ctx.fillStyle = T.surface;
     ctx.fillRect(x, y, w, h);
   }
-  const cx = x + w / 2, cy = y + h * 0.43;
-  const r = Math.min(w, h) * 0.17;
+  const labels = (Array.isArray(steps) && steps.length >= 3
+    ? steps.slice(0, 4).map(s => String(s).split('|')[0].trim())
+    : ['Planifier', 'Agir', 'Vérifier', 'Corriger']);
+  const cx = x + w / 2, cy = y + h * 0.45;
+  const r = Math.min(w, h) * 0.16;
   if (exec) {
     ctx.strokeStyle = T.line || '#2b2a27';
     ctx.lineWidth = 1;
@@ -240,22 +248,33 @@ function drawCycleDiagram(ctx, x, y, w, h, T) {
   ctx.fillText('de la mission', cx, cy + r * 0.25);
 
   ctx.fillStyle = T.ink;
-  ctx.font = `800 ${Math.round(r * 0.30)}px Inter, sans-serif`;
-  ctx.fillText('Planifier', cx, cy - r - r * 0.72);
-  ctx.fillText('Agir', cx + r + r * 1.25, cy + 8);
-  ctx.fillText('Vérifier', cx, cy + r + r * 0.85);
-  ctx.fillText('Corriger', cx - r - r * 1.25, cy + 8);
+  ctx.font = `800 ${Math.round(r * 0.28)}px Inter, sans-serif`;
+  if (labels.length === 4) {
+    ctx.fillText(labels[0], cx, cy - r - r * 0.72, w * 0.44);
+    ctx.fillText(labels[1], cx + r + r * 1.25, cy + 8, w * 0.3);
+    ctx.fillText(labels[2], cx, cy + r + r * 0.85, w * 0.44);
+    ctx.fillText(labels[3], cx - r - r * 1.25, cy + 8, w * 0.3);
+  } else {
+    const arLbl = r * 2.05;
+    labels.forEach((lbl, i) => {
+      const ang = -Math.PI / 2 + (i * Math.PI * 2) / labels.length;
+      ctx.fillText(lbl, cx + Math.cos(ang) * arLbl, cy + Math.sin(ang) * arLbl + 8, w * 0.34);
+    });
+  }
 
   ctx.strokeStyle = T.accent;
   ctx.lineWidth = exec ? 1.5 : Math.max(5, r * 0.07);
   ctx.lineCap = exec ? 'butt' : 'round';
   const ar = r * 1.5;
-  [[-1.1, -0.35], [0.35, 1.1], [2.0, 2.75], [3.5, 4.25]].forEach(([a1, a2]) => {
+  const arcSegs = labels.length === 3
+    ? [[-1.1, -0.15], [0.95, 1.9], [3.05, 4.0]]
+    : [[-1.1, -0.35], [0.35, 1.1], [2.0, 2.75], [3.5, 4.25]];
+  arcSegs.forEach(([a1, a2]) => {
     ctx.beginPath(); ctx.arc(cx, cy, ar, a1, a2); ctx.stroke();
   });
 
-  const pw = Math.min(w * 0.64, 620), ph = Math.min(72, h * 0.12);
-  const px = cx - pw / 2, py = y + h - ph - 24;
+  const pw = Math.min(w * 0.64, 620), ph = Math.min(68, h * 0.11);
+  const px = cx - pw / 2, py = y + h - ph - 20;
   if (exec) {
     ctx.strokeStyle = T.line || '#2b2a27';
     ctx.lineWidth = 1;
@@ -266,8 +285,8 @@ function drawCycleDiagram(ctx, x, y, w, h, T) {
     roundRect(ctx, px, py, pw, ph, ph / 2); ctx.fill();
     ctx.fillStyle = T.darkText;
   }
-  ctx.font = `700 ${Math.round(ph * 0.42)}px Inter, sans-serif`;
-  ctx.fillText('Terminé : à vous de valider', cx, py + ph * 0.65, pw - 36);
+  ctx.font = `700 ${Math.round(ph * 0.40)}px Inter, sans-serif`;
+  ctx.fillText('Boucle continue sous contrôle humain', cx, py + ph * 0.65, pw - 36);
   ctx.textAlign = 'left';
 }
 
@@ -419,12 +438,14 @@ function drawPillarsGrid(ctx, x, y, w, h, pillars, T) {
     'Action | Une question ouverte'
   ]).slice(0, 4);
   const pad = Math.round(w * 0.05), gap = 20;
-  const cw = (w - pad * 2 - gap) / 2;
-  const ch = (h - 24 - gap) / 2;
+  const isThree = items.length === 3;
+  const colsCount = isThree ? 3 : 2;
+  const cw = (w - pad * 2 - gap * (colsCount - 1)) / colsCount;
+  const ch = isThree ? (h - 24) : ((h - 24 - gap) / 2);
   items.forEach((raw, i) => {
     const [head, desc] = String(raw).split('|').map(s => s.trim());
-    const cx = x + pad + (i % 2) * (cw + gap);
-    const cy = y + 12 + Math.floor(i / 2) * (ch + gap);
+    const cx = x + pad + (i % colsCount) * (cw + gap);
+    const cy = y + 12 + (isThree ? 0 : Math.floor(i / 2) * (ch + gap));
     if (exec) {
       ctx.strokeStyle = T.line || '#2b2a27';
       ctx.lineWidth = 1;
@@ -438,24 +459,28 @@ function drawPillarsGrid(ctx, x, y, w, h, pillars, T) {
       ctx.textAlign = 'left';
     } else {
       ctx.fillStyle = T.pastels[i % 4];
-      roundRect(ctx, cx, cy, cw, ch, 24); ctx.fill();
+      roundRect(ctx, cx, cy, cw, ch, 20); ctx.fill();
+      ctx.strokeStyle = T.line || 'rgba(10,17,48,0.08)';
+      ctx.lineWidth = 1;
+      roundRect(ctx, cx + 0.5, cy + 0.5, cw - 1, ch - 1, 20); ctx.stroke();
       ctx.fillStyle = T.accent;
-      ctx.beginPath(); ctx.arc(cx + 38, cy + 40, 22, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx + 38, cy + 40, 20, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = contrastText(T.accent);
-      ctx.font = '800 22px Inter, sans-serif';
+      ctx.font = '800 20px Inter, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(String(i + 1), cx + 38, cy + 48);
+      ctx.fillText(String(i + 1), cx + 38, cy + 47);
       ctx.textAlign = 'left';
     }
+    const textMaxW = cw - 40;
     ctx.fillStyle = T.ink;
-    ctx.font = '800 28px Inter, sans-serif';
-    const hl = wrapText(ctx, head || '', cw - 48, 2);
-    hl.forEach((l, k) => ctx.fillText(l, cx + 24, cy + 104 + k * 34));
+    ctx.font = `800 ${isThree ? 24 : 28}px Inter, sans-serif`;
+    const hl = wrapText(ctx, head || '', textMaxW, isThree ? 5 : 2);
+    hl.forEach((l, k) => ctx.fillText(l, cx + 20, cy + 104 + k * (isThree ? 32 : 34), textMaxW));
     if (desc) {
       ctx.fillStyle = T.muted;
-      ctx.font = '500 22px Inter, sans-serif';
-      const dl = wrapText(ctx, desc, cw - 48, 3);
-      dl.forEach((l, k) => ctx.fillText(l, cx + 24, cy + 150 + (hl.length - 1) * 34 + k * 28));
+      ctx.font = `500 ${isThree ? 20 : 22}px Inter, sans-serif`;
+      const dl = wrapText(ctx, desc, textMaxW, 4);
+      dl.forEach((l, k) => ctx.fillText(l, cx + 20, cy + 150 + (hl.length - 1) * 34 + k * 28, textMaxW));
     }
   });
 }
@@ -622,17 +647,15 @@ function drawVisualStyleDecor(ctx, W, H, M, T, styleId, index, initialDecors = 0
   };
   ctx.save();
   if (styleId === 'magazine') {
-    // 2 décors max : barre supérieure + numéro discret (pas de cumul grille + barre + numéro + cadre)
+    // 2 décors max : barre supérieure + filet accent (aucun numéro en filigrane)
     if (takeDecor()) {
       ctx.fillStyle = T.accent;
       ctx.fillRect(0, 0, W, 10);
     }
     if (takeDecor()) {
-      ctx.globalAlpha = 0.08;
-      ctx.fillStyle = T.accent;
-      ctx.font = '800 200px Inter, sans-serif';
-      ctx.textAlign = 'right';
-      ctx.fillText(String(index + 1).padStart(2, '0'), W - M + 12, 230);
+      ctx.strokeStyle = T.accent;
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(M, 94); ctx.lineTo(M + 64, 94); ctx.stroke();
     }
   } else if (styleId === 'neon') {
     if (takeDecor()) {
@@ -744,22 +767,42 @@ function drawTypoSlide(ctx, slide, layout, T, fontCfg, meta, W, H, M, usedDecors
   const weight = fontCfg.titleWeight || (T.isExec ? 400 : 800);
   const frameTop = 106;
   const frameH = H - 170;
-  const padX = M + 40;
-  const maxW = W - M * 2 - 80;
+  const isCentered = meta.titleAlign === 'center' || slide.directionId === 'typo';
+  const isModernDir = !isCentered && (meta.fontStyle === 'modern' || slide.directionId === 'real');
+  const flipRight = isModernDir && !!slide.sideFlip;
+  const padX = M + (isCentered ? 56 : 40);
+  const maxW = W - padX * 2;
   const hasCaption = !!(slide.caption && !isDuplicateCaption(slide.title, slide.caption));
 
   ctx.save();
-  // Maximum 2 décors par slide : n'ajoute le cadre filet que si le budget décor le permet
+  // Maximum 2 décors par slide : n'ajoute le cadre ou la barre verticale que si le budget décor le permet
   if (usedDecors < MAX_SLIDE_DECORS) {
-    ctx.strokeStyle = T.line || (T.isExec ? '#2b2a27' : 'rgba(10,17,48,0.14)');
-    ctx.lineWidth = 1;
-    ctx.strokeRect(M + 0.5, frameTop + 0.5, W - M * 2 - 1, frameH - 1);
+    if (isModernDir) {
+      // Direction 2 (Réel / Sans-serif) : filet vertical accentué alterné gauche/droite (pas de cadre complet)
+      const barX = flipRight ? (W - M - 4) : M;
+      ctx.fillStyle = T.accent;
+      ctx.fillRect(barX, frameTop + 24, 4, frameH - 48);
+    } else if (!isCentered) {
+      // Direction 1 (Métaphore / Éditorial serif) : cadre filet 1px classique
+      ctx.strokeStyle = T.line || (T.isExec ? '#2b2a27' : 'rgba(10,17,48,0.14)');
+      ctx.lineWidth = 1;
+      ctx.strokeRect(M + 0.5, frameTop + 0.5, W - M * 2 - 1, frameH - 1);
+    } else {
+      // Direction 3 (Typographique) : double filet haut/bas minimaliste, beaucoup d'espace négatif
+      ctx.strokeStyle = T.line || (T.isExec ? '#2b2a27' : 'rgba(10,17,48,0.16)');
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(M + 80, frameTop + 0.5); ctx.lineTo(W - M - 80, frameTop + 0.5);
+      ctx.moveTo(M + 80, frameTop + frameH - 0.5); ctx.lineTo(W - M - 80, frameTop + frameH - 0.5);
+      ctx.stroke();
+    }
   }
 
   const maxLines = (slide.title || '').length > 60 ? 4 : 3;
-  let ft = fitTitle(ctx, slide.title || '', maxW, maxLines, layout.titleSize + 6, 26, fontCfg.titleFont, fontCfg.uppercase, weight);
+  const baseTitleSize = isCentered ? Math.round(layout.titleSize * 1.16) : (isModernDir ? Math.round(layout.titleSize * 0.94) : layout.titleSize + 6);
+  let ft = fitTitle(ctx, slide.title || '', maxW, maxLines, baseTitleSize, 26, fontCfg.titleFont, fontCfg.uppercase, weight);
   let body = hasCaption
-    ? fitBodyText(ctx, slide.caption, maxW, Math.round(frameH * 0.36), isWide ? 28 : 30, 18, '400', 'Inter, sans-serif', 1.42)
+    ? fitBodyText(ctx, slide.caption, isCentered ? Math.round(maxW * 0.88) : maxW, Math.round(frameH * 0.36), isWide ? 28 : 30, 18, '400', 'Inter, sans-serif', 1.42)
     : { size: 0, lines: [], lineHeight: 0 };
 
   const eyebrowBlockH = 56;
@@ -772,7 +815,7 @@ function drawTypoSlide(ctx, slide, layout, T, fontCfg, meta, W, H, M, usedDecors
   let blockH = measureBlockH(ft, body);
   // Si le texte occupe moins de la moitié de la hauteur, agrandir le titre puis centrer verticalement
   if (blockH < frameH * 0.5) {
-    const grown = fitTitle(ctx, slide.title || '', maxW, maxLines + 1, Math.round(layout.titleSize * 1.32), 28, fontCfg.titleFont, fontCfg.uppercase, weight);
+    const grown = fitTitle(ctx, slide.title || '', maxW, maxLines + 1, Math.round(baseTitleSize * 1.28), 28, fontCfg.titleFont, fontCfg.uppercase, weight);
     if (grown.size >= ft.size) {
       ft = grown;
       blockH = measureBlockH(ft, body);
@@ -782,32 +825,44 @@ function drawTypoSlide(ctx, slide, layout, T, fontCfg, meta, W, H, M, usedDecors
     ? frameTop + Math.round((frameH - blockH) / 2)
     : frameTop + (isWide ? 48 : 72);
 
+  const align = isCentered ? 'center' : (flipRight ? 'right' : 'left');
+  const anchorX = isCentered ? W / 2 : (flipRight ? W - padX : padX);
+  ctx.textAlign = align;
+
   // Context eyebrow label in spaced uppercase
   const eyebrow = (slide.narrativeRole || meta.theme || 'THÈSE').toUpperCase();
   ctx.fillStyle = T.accent;
   ctx.font = `600 ${isWide ? 16 : 18}px Inter, sans-serif`;
-  ctx.textAlign = 'left';
-  ctx.fillText(eyebrow.split('').join(' '), padX, blockTop + 18, maxW);
+  ctx.fillText(eyebrow.split('').join(' '), anchorX, blockTop + 18, maxW);
 
-  // Accent 1px rule under eyebrow
+  // Accent rule under eyebrow
   ctx.strokeStyle = T.accent;
   ctx.lineWidth = T.isExec ? 1 : 2;
   ctx.beginPath();
-  ctx.moveTo(padX, blockTop + 36.5);
-  ctx.lineTo(padX + 64, blockTop + 36.5);
+  if (isCentered) {
+    ctx.moveTo(W / 2 - 42, blockTop + 36.5);
+    ctx.lineTo(W / 2 + 42, blockTop + 36.5);
+  } else if (flipRight) {
+    ctx.moveTo(W - padX - 64, blockTop + 36.5);
+    ctx.lineTo(W - padX, blockTop + 36.5);
+  } else {
+    ctx.moveTo(padX, blockTop + 36.5);
+    ctx.lineTo(padX + 64, blockTop + 36.5);
+  }
   ctx.stroke();
 
   // Monumental title
   ctx.fillStyle = T.ink;
   ctx.font = `${weight} ${ft.size}px ${fontCfg.titleFont}`;
   const titleStartY = blockTop + eyebrowBlockH + ft.size;
-  ft.lines.forEach((l, i) => ctx.fillText(l, padX, titleStartY + i * (ft.size * layout.lineHeight), maxW));
+  ft.lines.forEach((l, i) => ctx.fillText(l, anchorX, titleStartY + i * (ft.size * layout.lineHeight), maxW));
   const afterTitle = titleStartY + ft.lines.length * (ft.size * layout.lineHeight) + 32;
 
   if (body.lines.length) {
     ctx.fillStyle = T.muted;
     ctx.font = `400 ${body.size}px Inter, sans-serif`;
-    body.lines.forEach((l, i) => ctx.fillText(l, padX, afterTitle + i * body.lineHeight, maxW));
+    const bodyMaxW = isCentered ? Math.round(maxW * 0.88) : maxW;
+    body.lines.forEach((l, i) => ctx.fillText(l, anchorX, afterTitle + i * body.lineHeight, bodyMaxW));
   }
   ctx.restore();
 }
@@ -817,27 +872,34 @@ function drawClosingSlide(ctx, slide, layout, T, fontCfg, meta, W, H, M, usedDec
   const weight = fontCfg.titleWeight || (T.isExec ? 400 : 800);
   const frameTop = 106;
   const frameH = H - 170;
-  const padX = M + 40;
-  const maxW = W - M * 2 - 80;
+  const isCentered = meta.titleAlign === 'center' || slide.directionId === 'typo';
+  const isModernDir = !isCentered && (meta.fontStyle === 'modern' || slide.directionId === 'real');
+  const padX = M + (isCentered ? 56 : 40);
+  const maxW = W - padX * 2;
   const rawTitle = String(slide.title || 'À vous de jouer.').trim();
   const rawCaption = String(slide.caption || '').trim();
   const captionHasQuestion = /\?/.test(rawCaption);
 
   ctx.save();
   if (usedDecors < MAX_SLIDE_DECORS) {
-    ctx.strokeStyle = T.line || (T.isExec ? '#2b2a27' : 'rgba(10,17,48,0.14)');
-    ctx.lineWidth = 1;
-    ctx.strokeRect(M + 0.5, frameTop + 0.5, W - M * 2 - 1, frameH - 1);
+    if (isModernDir) {
+      ctx.fillStyle = T.accent;
+      ctx.fillRect(M, frameTop + 24, 4, frameH - 48);
+    } else {
+      ctx.strokeStyle = T.line || (T.isExec ? '#2b2a27' : 'rgba(10,17,48,0.14)');
+      ctx.lineWidth = 1;
+      ctx.strokeRect(M + 0.5, frameTop + 0.5, W - M * 2 - 1, frameH - 1);
+    }
   }
 
   // Si la conclusion contient une question : elle devient l'élément principal (en grand, avec l'accent) et l'affirmation passe au-dessus, plus petite
   const mainText = captionHasQuestion ? rawCaption : rawTitle;
   const secondaryText = captionHasQuestion ? rawTitle : (isDuplicateCaption(rawTitle, rawCaption) ? '' : rawCaption);
 
-  const mainStartSize = Math.round(layout.titleSize * 1.24);
+  const mainStartSize = Math.round(layout.titleSize * (isCentered ? 1.32 : 1.24));
   const mainFit = fitTitle(ctx, mainText, maxW, 4, mainStartSize, 30, fontCfg.titleFont, fontCfg.uppercase, weight);
   const secFit = secondaryText
-    ? fitBodyText(ctx, secondaryText, maxW, Math.round(frameH * 0.25), isWide ? 28 : 30, 18, '500', 'Inter, sans-serif', 1.38)
+    ? fitBodyText(ctx, secondaryText, isCentered ? Math.round(maxW * 0.88) : maxW, Math.round(frameH * 0.25), isWide ? 28 : 30, 18, '500', 'Inter, sans-serif', 1.38)
     : { size: 0, lines: [], lineHeight: 0 };
 
   const secH = secFit.lines.length ? secFit.lines.length * secFit.lineHeight + 34 : 0;
@@ -845,46 +907,49 @@ function drawClosingSlide(ctx, slide, layout, T, fontCfg, meta, W, H, M, usedDec
   const totalBlockH = secH + mainH + 36;
   const blockTop = frameTop + Math.max(40, Math.round((frameH - totalBlockH) / 2));
 
+  const anchorX = isCentered ? W / 2 : padX;
+  ctx.textAlign = isCentered ? 'center' : 'left';
+
   let curY = blockTop;
   if (captionHasQuestion) {
     // Affirmation au-dessus, plus petite
     if (secFit.lines.length) {
       ctx.fillStyle = T.muted;
       ctx.font = `500 ${secFit.size}px Inter, sans-serif`;
-      secFit.lines.forEach((l, i) => ctx.fillText(l, padX, curY + secFit.size + i * secFit.lineHeight, maxW));
+      secFit.lines.forEach((l, i) => ctx.fillText(l, anchorX, curY + secFit.size + i * secFit.lineHeight, maxW));
       curY += secFit.lines.length * secFit.lineHeight + 22;
     }
     ctx.strokeStyle = T.accent;
-    ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(padX, curY + 0.5); ctx.lineTo(padX + 64, curY + 0.5); ctx.stroke();
+    ctx.lineWidth = T.isExec ? 1 : 2;
+    ctx.beginPath();
+    if (isCentered) { ctx.moveTo(W / 2 - 42, curY + 0.5); ctx.lineTo(W / 2 + 42, curY + 0.5); }
+    else { ctx.moveTo(padX, curY + 0.5); ctx.lineTo(padX + 64, curY + 0.5); }
+    ctx.stroke();
     curY += 28;
     // Question principale en grand, avec l'accent
     ctx.fillStyle = T.accent;
     ctx.font = `${weight} ${mainFit.size}px ${fontCfg.titleFont}`;
-    mainFit.lines.forEach((l, i) => ctx.fillText(l, padX, curY + mainFit.size + i * (mainFit.size * layout.lineHeight), maxW));
+    mainFit.lines.forEach((l, i) => ctx.fillText(l, anchorX, curY + mainFit.size + i * (mainFit.size * layout.lineHeight), maxW));
   } else {
     ctx.strokeStyle = T.accent;
-    ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(padX, curY + 0.5); ctx.lineTo(padX + 64, curY + 0.5); ctx.stroke();
+    ctx.lineWidth = T.isExec ? 1 : 2;
+    ctx.beginPath();
+    if (isCentered) { ctx.moveTo(W / 2 - 42, curY + 0.5); ctx.lineTo(W / 2 + 42, curY + 0.5); }
+    else { ctx.moveTo(padX, curY + 0.5); ctx.lineTo(padX + 64, curY + 0.5); }
+    ctx.stroke();
     curY += 28;
     ctx.fillStyle = T.ink;
     ctx.font = `${weight} ${mainFit.size}px ${fontCfg.titleFont}`;
-    mainFit.lines.forEach((l, i) => ctx.fillText(l, padX, curY + mainFit.size + i * (mainFit.size * layout.lineHeight), maxW));
+    mainFit.lines.forEach((l, i) => ctx.fillText(l, anchorX, curY + mainFit.size + i * (mainFit.size * layout.lineHeight), maxW));
     curY += mainH + 32;
     if (secFit.lines.length) {
       ctx.fillStyle = T.accent;
       ctx.font = `500 ${secFit.size}px Inter, sans-serif`;
-      secFit.lines.forEach((l, i) => ctx.fillText(l, padX, curY + secFit.size + i * secFit.lineHeight, maxW));
+      secFit.lines.forEach((l, i) => ctx.fillText(l, anchorX, curY + secFit.size + i * secFit.lineHeight, maxW));
     }
   }
 
-  // Pied discret (auteur / signature si renseigné)
-  const footerLine = [meta.author, meta.tagline].filter(Boolean).join(' · ');
-  if (footerLine) {
-    ctx.fillStyle = T.secondary || T.muted;
-    ctx.font = '500 18px Inter, sans-serif';
-    ctx.fillText(footerLine, padX, frameTop + frameH - 28, maxW);
-  }
+  // Auteur affiché en en-tête uniquement ; pas de répétition en pied de slide
   ctx.restore();
 }
 
@@ -1565,7 +1630,8 @@ export async function renderSlideToCanvas(canvas, slide, index, total, meta = {}
   const preloadedImg = needsImg ? await loadImg(slide.image) : null;
   if (canvasRenderTokens.get(canvas) !== myToken) return false;
 
-  const T = THEMES[meta.themeId] || THEMES.executif;
+  const baseTheme = THEMES[meta.themeId] || THEMES.executif;
+  const T = meta.customPalette && meta.customPalette.bg ? { ...baseTheme, ...meta.customPalette } : baseTheme;
   const styleId = meta.visualStyle || 'editorial';
   const fontCfg = FONT_STYLES.find(f => f.id === meta.fontStyle) || (T.isExec ? FONT_STYLES[0] : FONT_STYLES[1]);
   const cornerCfg = CORNER_STYLES.find(c => c.id === meta.corners) || (T.isExec ? CORNER_STYLES[0] : CORNER_STYLES[1]);
@@ -1744,9 +1810,11 @@ export async function renderSlideToCanvas(canvas, slide, index, total, meta = {}
     }
 
     const vx = layout.imageBox.x, vy = layout.imageBox.y, vw = layout.imageBox.w, vh = layout.imageBox.h;
-    if (slide.kind === 'cycle') drawCycleDiagram(ctx, vx, vy, vw, vh, T);
-    else if (slide.kind === 'pillars') drawPillarsGrid(ctx, vx, vy, vw, vh, slide.pillars, T);
-    else if (slide.kind === 'timeline') drawTimeline(ctx, vx, vy, vw, vh, slide.pillars, T);
+    const cycleSteps = slide.cycleSteps || slide.analysis?.cycleSteps || slide.pillars;
+    const pillarItems = slide.pillars?.length ? slide.pillars : slide.analysis?.enumItems;
+    if (slide.kind === 'cycle') drawCycleDiagram(ctx, vx, vy, vw, vh, T, cycleSteps);
+    else if (slide.kind === 'pillars') drawPillarsGrid(ctx, vx, vy, vw, vh, pillarItems, T);
+    else if (slide.kind === 'timeline') drawTimeline(ctx, vx, vy, vw, vh, pillarItems, T);
     else if (slide.kind === 'split') drawSplitCompare(ctx, vx, vy, vw, vh, slide, T);
     else if (slide.kind === 'quote') drawQuoteStage(ctx, vx, vy, vw, vh, slide, T);
     else if (slide.kind === 'radar') drawRadarChart(ctx, vx, vy, vw, vh, slide, T, cornerCfg.r);
@@ -1788,13 +1856,15 @@ export async function renderSlideToCanvas(canvas, slide, index, total, meta = {}
 
   const stageY = slide.kind === 'closing' ? 255 : (isLongTitle ? 372 : 338);
   const stageH = slide.kind === 'closing' ? 855 : (isLongTitle ? 610 : 645);
+  const cycleSteps45 = slide.cycleSteps || slide.analysis?.cycleSteps || slide.pillars;
+  const pillarItems45 = slide.pillars?.length ? slide.pillars : slide.analysis?.enumItems;
 
   if (slide.kind === 'cycle') {
-    drawCycleDiagram(ctx, 0, stageY, W, stageH, T);
+    drawCycleDiagram(ctx, 0, stageY, W, stageH, T, cycleSteps45);
   } else if (slide.kind === 'pillars') {
-    drawPillarsGrid(ctx, 0, stageY, W, stageH, slide.pillars, T);
+    drawPillarsGrid(ctx, 0, stageY, W, stageH, pillarItems45, T);
   } else if (slide.kind === 'timeline') {
-    drawTimeline(ctx, 0, stageY, W, stageH, slide.pillars, T);
+    drawTimeline(ctx, 0, stageY, W, stageH, pillarItems45, T);
   } else if (slide.kind === 'split') {
     drawSplitCompare(ctx, 0, stageY, W, stageH, slide, T);
   } else if (slide.kind === 'quote') {
@@ -1912,9 +1982,17 @@ export async function renderSlideToCanvas(canvas, slide, index, total, meta = {}
       nextY += 108;
     }
     if (slide.caption) {
-      ctx.fillStyle = T.ink;
-      ctx.font = '700 36px Inter, sans-serif';
-      wrapText(ctx, slide.caption, W - M * 2, 3).forEach((l, k) => ctx.fillText(l, M, nextY + k * 48));
+      const capNorm = String(slide.caption).toLowerCase().replace(/[^a-zà-ÿ0-9]+/g, ' ').trim();
+      const diagItems = slide.kind === 'pillars'
+        ? (slide.pillars?.length ? slide.pillars : slide.analysis?.enumItems || [])
+        : (slide.kind === 'cycle' ? (slide.cycleSteps || slide.analysis?.cycleSteps || []) : []);
+      const diagNorm = diagItems.map(it => String(it).split('|')[0]).join(' ').toLowerCase().replace(/[^a-zà-ÿ0-9]+/g, ' ').trim();
+      const isRedundantDiagCaption = diagNorm.length >= 10 && capNorm && (diagNorm.includes(capNorm) || capNorm.includes(diagNorm));
+      if (!isRedundantDiagCaption) {
+        ctx.fillStyle = T.ink;
+        ctx.font = '700 36px Inter, sans-serif';
+        wrapText(ctx, slide.caption, W - M * 2, 3).forEach((l, k) => ctx.fillText(l, M, nextY + k * 48));
+      }
     }
   } else if (slide.caption) {
     ctx.fillStyle = T.ink;

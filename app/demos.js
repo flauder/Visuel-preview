@@ -7,7 +7,7 @@ import { getGeminiKey, generateLocalStoryboard, searchOpenversePhotos, searchWik
 import { preloadLexicon, analyzeSlide, hashSlideText } from './engine/semantic.js';
 import { analyzeDeck } from './engine/narrative.js';
 import { preloadMetaphors, generateConceptsForDeck } from './engine/creative.js';
-import { computeSlideLayout, familyToKind } from './engine/layout.js';
+import { computeSlideLayout, familyToKind, kindToFamily } from './engine/layout.js';
 import { rankImageCandidates, computeAspectRatioForBox, RELEVANCE_THRESHOLD } from './engine/visual.js';
 import { renderSlideToCanvas, clearImgCache } from './renderer.js';
 import { exportPdf } from './exports.js';
@@ -15,7 +15,7 @@ import { compressImageDataUrl } from './storage.js';
 
 const $ = id => document.getElementById(id);
 const escapeHtml = s => String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
-const NON_IMAGE_KINDS = new Set(['cycle', 'pillars', 'timeline', 'split', 'quote', 'infographic', 'typo', 'radar', 'bar', 'line', 'donut']);
+const NON_IMAGE_KINDS = new Set(['cycle', 'pillars', 'timeline', 'split', 'quote', 'infographic', 'typo', 'closing', 'radar', 'bar', 'line', 'donut']);
 
 const LOT1_REF_PHRASES = [
   ['Un chatbot répond. Un agent agit.', 'Comparaison'],
@@ -430,7 +430,271 @@ $('btn-run-demos').addEventListener('click', async () => {
   } finally {
     running = false;
     $('btn-run-demos').disabled = false;
-    $('btn-run-demos').textContent = 'Voir les démos';
+    $('btn-run-demos').textContent = 'Voir les 10 démos';
+    if ($('btn-run-ref-brief')) $('btn-run-ref-brief').disabled = false;
+  }
+});
+
+const REFERENCE_BRIEF_URL = './tests/fixtures/brief-robot-aspirateur.txt';
+
+async function buildThreeDirectionsSheetBlobs(directions, baseMeta, titleLabel) {
+  const thumbScale = 0.36;
+  const tw = Math.round(1080 * thumbScale);
+  const th = Math.round(1350 * thumbScale);
+  const pad = 28;
+  const colGap = 20;
+  const headerH = 92;
+  const rowHeadH = 36;
+  const slideCount = Math.max(...directions.map(d => d.slides.length));
+  const rowH = rowHeadH + th + 30;
+  const totalW = pad * 2 + tw * 3 + colGap * 2;
+  const totalH = headerH + slideCount * rowH + pad;
+
+  const sheet = document.createElement('canvas');
+  sheet.width = totalW;
+  sheet.height = totalH;
+  const ctx = sheet.getContext('2d');
+  ctx.fillStyle = '#0b0b0a';
+  ctx.fillRect(0, 0, totalW, totalH);
+
+  ctx.fillStyle = '#ece8e1';
+  ctx.font = '700 24px Inter, sans-serif';
+  ctx.fillText(titleLabel, pad, 38, totalW - pad * 2);
+
+  // Column headers for the 3 directions
+  for (let di = 0; di < directions.length; di++) {
+    const cx = pad + di * (tw + colGap);
+    ctx.fillStyle = '#9db7f5';
+    ctx.font = '700 15px Inter, sans-serif';
+    ctx.fillText(directions[di].label, cx, 72, tw);
+  }
+
+  const tmp = document.createElement('canvas');
+  for (let i = 0; i < slideCount; i++) {
+    const ry = headerH + i * rowH;
+    ctx.strokeStyle = '#2b2a27';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(pad, ry - 6); ctx.lineTo(totalW - pad, ry - 6); ctx.stroke();
+
+    const refTitle = String(directions[0]?.slides[i]?.title || '').replace(/\n/g, ' ').slice(0, 82);
+    ctx.fillStyle = '#ece8e1';
+    ctx.font = '600 14px Inter, sans-serif';
+    ctx.fillText(`PAGE ${i + 1} · ${refTitle}`, pad, ry + 16, totalW - pad * 2);
+
+    for (let di = 0; di < directions.length; di++) {
+      const dir = directions[di];
+      const slide = dir.slides[i];
+      if (!slide) continue;
+      const cx = pad + di * (tw + colGap);
+      const cy = ry + rowHeadH;
+      const dirMeta = {
+        ...baseMeta,
+        fontStyle: dir.fontStyle || baseMeta.fontStyle,
+        visualStyle: dir.visualStyle || baseMeta.visualStyle,
+        titleAlign: dir.titleAlign || baseMeta.titleAlign,
+        scale: thumbScale
+      };
+      await renderSlideToCanvas(tmp, slide, i, dir.slides.length, dirMeta);
+      ctx.drawImage(tmp, cx, cy, tw, th);
+
+      ctx.strokeStyle = '#2b2a27';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(cx + 0.5, cy + 0.5, tw - 1, th - 1);
+
+      const famLabel = kindToFamily(slide.kind);
+      ctx.fillStyle = '#b9b5ae';
+      ctx.font = '500 13px Inter, sans-serif';
+      ctx.fillText(`${dir.shortLabel} · ${famLabel}`, cx, cy + th + 18, tw);
+    }
+  }
+  tmp.width = 0; tmp.height = 0;
+
+  // Grayscale copy for Criterion 24 verification
+  const gray = document.createElement('canvas');
+  gray.width = totalW;
+  gray.height = totalH;
+  const gctx = gray.getContext('2d');
+  gctx.drawImage(sheet, 0, 0);
+  const imgData = gctx.getImageData(0, 0, totalW, totalH);
+  const d = imgData.data;
+  for (let p = 0; p < d.length; p += 4) {
+    const lum = Math.round(0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2]);
+    d[p] = d[p + 1] = d[p + 2] = lum;
+  }
+  gctx.putImageData(imgData, 0, 0);
+
+  const toBlob = cv => new Promise((resolve, reject) => {
+    cv.toBlob(b => {
+      cv.width = 0; cv.height = 0;
+      if (!b) reject(new Error('Planche PNG vide'));
+      else resolve(b);
+    }, 'image/png');
+  });
+
+  const [colorBlob, grayBlob] = await Promise.all([toBlob(sheet), toBlob(gray)]);
+  return { colorBlob, grayBlob };
+}
+
+$('btn-run-ref-brief')?.addEventListener('click', async () => {
+  if (running) return;
+  running = true;
+  const useGemini = !!getGeminiKey();
+  $('btn-run-ref-brief').disabled = true;
+  $('btn-run-demos').disabled = true;
+  $('btn-run-ref-brief').textContent = 'Génération du brief…';
+  $('demos-results').innerHTML = '';
+  $('demos-pdf-links').innerHTML = '';
+  $('demos-downloads').classList.add('hidden');
+  setDemoStatus('Chargement du brief de référence et génération des 3 directions…');
+
+  await Promise.all([preloadLexicon(), preloadMetaphors()]);
+
+  try {
+    const briefResp = await fetch(REFERENCE_BRIEF_URL);
+    if (!briefResp.ok) throw new Error(`Impossible de charger ${REFERENCE_BRIEF_URL} (${briefResp.status})`);
+    const refBriefText = await briefResp.text();
+
+    const res = generateLocalStoryboard({
+      idea: refBriefText,
+      audience: 'Dirigeants',
+      objective: 'expliquer',
+      tone: 'sobre',
+      format: '4:5',
+      pageCount: 8,
+      imageStyle: 'photoreal'
+    });
+    const directions = res.directions || [];
+    const p = res.parsedParams || {};
+    const baseMeta = {
+      format: p.format || '4:5',
+      author: p.author || '',
+      theme: res.theme || 'Comprendre les agents IA',
+      tagline: p.audience || 'Dirigeants',
+      universeId: p.universeId || 'executif',
+      themeId: res.palette?.themeId || 'ivory',
+      customPalette: res.palette?.fromBrief ? res.palette : null,
+      visualStyle: 'editorial',
+      fontStyle: 'serif-exec',
+      bgTexture: 'solid',
+      corners: 'sharp',
+      titleAlign: 'left'
+    };
+
+    const sharedUsedUrls = new Set();
+    const dirLogs = [];
+    const totalSlides = directions.reduce((acc, d) => acc + d.slides.length, 0);
+    let step = 0;
+
+    for (let di = 0; di < directions.length; di++) {
+      const dir = directions[di];
+      const logs = [];
+      for (let si = 0; si < dir.slides.length; si++) {
+        const slide = dir.slides[si];
+        step++;
+        setProgress((step / totalSlides) * 80, `${dir.shortLabel} · Slide ${si + 1}/${dir.slides.length}…`);
+        if (dir.id === 'typo') {
+          logs.push({ status: 'non-image' });
+          continue;
+        }
+        const layout = computeSlideLayout(slide, baseMeta.format, baseMeta.universeId);
+        const r = await resolveSlideImageReal(slide, layout, useGemini, undefined, sharedUsedUrls);
+        if (r.status === 'concept-c' && slide.kind !== 'metrics') {
+          slide.kind = 'typo';
+          if (slide.concepts?.[2]) {
+            slide.conceptChosen = { index: 2, chosenBy: 'auto' };
+            slide.why = slide.concepts[2].why;
+          }
+        }
+        logs.push(r);
+      }
+      dirLogs.push(logs);
+    }
+
+    setProgress(88, 'Rendu de la planche 3 directions (couleur + niveaux de gris)…');
+    const { colorBlob, grayBlob } = await buildThreeDirectionsSheetBlobs(
+      directions,
+      baseMeta,
+      'Brief de référence — 3 directions complètes (palette #FAF7F2 · #0A1130 · #155EEF)'
+    );
+    const colorUrl = URL.createObjectURL(colorBlob);
+    const grayUrl = URL.createObjectURL(grayBlob);
+
+    const card = document.createElement('article');
+    card.className = 'card demo-project-card';
+    const summaryLines = directions[0].slides.map((s, si) => {
+      const d1 = formatSlidePhotoLine(directions[0].slides[si], dirLogs[0][si], si);
+      const d2 = formatSlidePhotoLine(directions[1].slides[si], dirLogs[1][si], si);
+      return `<li><strong>Page ${si + 1}</strong> — D1 : ${escapeHtml(d1.replace(/^Slide \d+ · /, ''))} · D2 : ${escapeHtml(d2.replace(/^Slide \d+ · /, ''))} · D3 : ${escapeHtml(directions[2].slides[si].concepts?.[2]?.family || directions[2].slides[si].kind)}</li>`;
+    }).join('');
+
+    card.innerHTML = `
+      <header class="demo-project-head">
+        <h2>Brief de référence — 3 directions complètes (8 pages)</h2>
+        <span class="meta-count">Auteur : ${escapeHtml(baseMeta.author)} · Palette : ${escapeHtml(res.palette?.bg || '')} / ${escapeHtml(res.palette?.ink || '')} / ${escapeHtml(res.palette?.accent || '')}</span>
+      </header>
+      <img class="demo-sheet-img" id="ref-sheet-color" src="${colorUrl}" alt="Planche 3 directions couleur">
+      <p class="field-label mt-10">Vérification niveaux de gris (distinction sans la couleur)</p>
+      <img class="demo-sheet-img" id="ref-sheet-gray" src="${grayUrl}" alt="Planche 3 directions niveaux de gris">
+      <ul class="demo-slide-log">${summaryLines}</ul>
+    `;
+    $('demos-results').appendChild(card);
+
+    // Expose outputs for automated headless browser verification & export
+    window.__refBriefResult = {
+      directions,
+      baseMeta,
+      colorBlob,
+      grayBlob,
+      dirLogs,
+      exportDirectionPdf: async (di) => {
+        const dir = directions[di];
+        const dirMeta = {
+          ...baseMeta,
+          fontStyle: dir.fontStyle || baseMeta.fontStyle,
+          visualStyle: dir.visualStyle || baseMeta.visualStyle,
+          titleAlign: dir.titleAlign || baseMeta.titleAlign
+        };
+        return exportPdf(dir.slides, dirMeta, `brief-ref-dir${di + 1}-${dir.id}-4x5.pdf`);
+      }
+    };
+
+    directions.forEach((dir, di) => {
+      const row = document.createElement('div');
+      row.className = 'demo-pdf-row';
+      row.innerHTML = `
+        <span>${escapeHtml(dir.label)}</span>
+        <span class="demo-pdf-actions">
+          <button type="button" class="demo-link-btn dl-dir-pdf">PDF 4:5</button>
+        </span>
+      `;
+      row.querySelector('.dl-dir-pdf').addEventListener('click', () => window.__refBriefResult.exportDirectionPdf(di));
+      $('demos-pdf-links').appendChild(row);
+    });
+
+    const sheetRow = document.createElement('div');
+    sheetRow.className = 'demo-pdf-row';
+    sheetRow.innerHTML = `
+      <span>Planches comparatives 3 directions</span>
+      <span class="demo-pdf-actions">
+        <button type="button" class="demo-link-btn dl-color">PNG couleur</button>
+        <button type="button" class="demo-link-btn dl-gray">PNG gris</button>
+      </span>
+    `;
+    sheetRow.querySelector('.dl-color').addEventListener('click', () => downloadBlob(colorBlob, 'brief-ref-3-directions.png'));
+    sheetRow.querySelector('.dl-gray').addEventListener('click', () => downloadBlob(grayBlob, 'brief-ref-3-directions-gris.png'));
+    $('demos-pdf-links').appendChild(sheetRow);
+
+    $('demos-downloads').classList.remove('hidden');
+    setProgress(100, 'Brief de référence généré (3 directions prêtes).');
+    setDemoStatus('Les 3 directions du brief de référence sont affichées ci-dessous.', 'ok');
+    clearImgCache();
+  } catch (e) {
+    setDemoStatus('Erreur brief de référence : ' + (e?.message || String(e)), 'err');
+  } finally {
+    running = false;
+    $('btn-run-ref-brief').disabled = false;
+    $('btn-run-ref-brief').textContent = 'Brief de référence';
+    $('btn-run-demos').disabled = false;
   }
 });
 

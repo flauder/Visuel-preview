@@ -1,5 +1,5 @@
 /* Studio Editorial — assets locaux uniquement ; zéro API externe. */
-const VERSION='studio-editorial-v5.12';
+const VERSION='studio-editorial-v6.0';
 const CORE=[
  './',
  './index.html',
@@ -12,6 +12,7 @@ const CORE=[
  './app/coach.js',
  './app/exports.js',
  './app/storage.js',
+ './app/engine/brief.js',
  './app/engine/normalize.js',
  './app/engine/lexicon.json',
  './app/engine/semantic.js',

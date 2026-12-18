@@ -1,0 +1,13 @@
+Crée un carrousel LinkedIn professionnel de 8 pages.
+Sujet : comprendre les agents IA grâce à l'exemple du robot aspirateur.
+Public : dirigeants de PME qui découvrent l'intelligence artificielle.
+Direction artistique : magazine premium, ivoire, bleu nuit et touches de bleu électrique. Photographies réalistes, grandes typographies, compositions variées et élégantes.
+Signature : Xavier Flauder
+Page 1 — Une couverture percutante : Et si votre robot aspirateur vous aidait à comprendre les agents IA ?
+Page 2 — L'IA qui répond : Un assistant classique répond à vos questions. Vous gardez la main sur chaque étape.
+Page 3 — L'IA qui agit : Comme un robot aspirateur, un agent reçoit une mission, observe son environnement et adapte ses actions.
+Page 4 — Comment fonctionne un agent ? Observer, planifier, agir, vérifier. Représente cette boucle visuellement.
+Page 5 — Un exemple concret : Un boulanger souhaite anticiper ses ventes du samedi. Un agent analyse les ventes passées et prépare une proposition de production.
+Page 6 — Ce que cela peut apporter : Moins de tâches répétitives, décisions mieux documentées, temps disponible pour les clients.
+Page 7 — Les limites : Une mauvaise donnée peut entraîner une mauvaise décision. Les dépenses et actions sensibles doivent être validées par un humain.
+Page 8 — Appel à l'action : Le vrai sujet est de savoir quelle mission lui confier et jusqu'où lui faire confiance. Quelle tâche aimeriez-vous déléguer ?

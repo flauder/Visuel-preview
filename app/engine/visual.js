@@ -6,6 +6,8 @@ export const RELEVANCE_THRESHOLD = 0.3;
 
 const CHILD_META_RE = /\b(child|children|kid|kids|baby|babies|toddler|toddlers|girl|girls|boy|boys|infant|enfant|enfants|bebe)\b/i;
 const CHILD_CONTEXT_RE = /\b(enfant|enfants|fille|garcon|bebe|collegien|collegiens|eleve|eleves|ecole|child|children|kid|kids|baby|toddler)\b/i;
+const ART_RELIGIOUS_META_RE = /\b(stained\s*glass|vitrail|vitraux|church|cathedral|basilica|chapel|mosque|synagogue|temple|abbey|monastery|altar|crucifix|fresco|oil\s+on\s+canvas|painting|sculpture|statue|renaissance|baroque|gothic|eglise|cathedrale|chapelle|peinture|oeuvre\s+d\s*art|museum\s+art)\b/i;
+const ART_RELIGIOUS_CONTEXT_RE = /\b(vitrail|vitraux|eglise|cathedrale|chapelle|mosquee|synagogue|temple|abbaye|monastere|art|peinture|sculpture|musee|patrimoine|religieu\w*|church|cathedral|stained\s*glass|museum|painting)\b/i;
 
 const EN_STOP = new Set([
   'the', 'and', 'for', 'with', 'from', 'that', 'this', 'into', 'over', 'near', 'under',
@@ -72,14 +74,35 @@ export function hasIdentifiableBrand(metaText, analysis = {}) {
   return false;
 }
 
+export function hasDisallowedArtOrReligious(metaText, analysis = {}, concept = {}) {
+  if (!ART_RELIGIOUS_META_RE.test(metaText)) return false;
+  const slideContext = normalizeText(`${analysis?.keyMessage || ''} ${analysis?.subject || ''} ${concept?.scene || ''}`);
+  if (ART_RELIGIOUS_CONTEXT_RE.test(slideContext)) return false;
+  return true;
+}
+
+const FORBIDDEN_ABSTRACT_QUERY_WORDS = new Set([
+  'agent', 'agents', 'ia', 'ai', 'intelligence', 'artificielle', 'artificial',
+  'mission', 'valeur', 'value', 'apport', 'benefit', 'limite', 'limit', 'limits',
+  'decision', 'decisions', 'donnee', 'donnees', 'data', 'tache', 'taches', 'task', 'tasks',
+  'confiance', 'trust', 'sujet', 'subject', 'topic', 'objectif', 'goal', 'strategy', 'strategie'
+]);
+
+export function hasConcreteQueryTerm(rawQuery) {
+  const terms = extractTerms(rawQuery);
+  return terms.some(t => !FORBIDDEN_ABSTRACT_QUERY_WORDS.has(t));
+}
+
 /**
  * EF-16.2: Estimated metadata relevance score (0..1) based on visualQuery, subject, action & scene,
- * excluding child photos (unless Collégiens/child text) and identifiable brands,
- * requiring the main scene noun to be present in candidate metadata, plus resolution & orientation bonuses.
+ * excluding child photos, identifiable brands, stained glass/artworks/religious buildings,
+ * and abstract-only queries; requiring the main concrete noun in candidate metadata.
  */
 export function scoreCandidate(candidate, concept = {}, analysis = {}, layout = null) {
   if (!candidate || typeof candidate !== 'object') return 0;
   const rawQuery = String(concept?.visualQuery || analysis?.visualQuery || '').trim();
+  if (!hasConcreteQueryTerm(rawQuery)) return 0;
+
   const queryTerms = extractTerms([
     rawQuery,
     analysis?.subject || '',
@@ -105,7 +128,12 @@ export function scoreCandidate(candidate, concept = {}, analysis = {}, layout = 
     return 0;
   }
 
-  // Le nom principal de la scène (ex: "vacuum" pour "robot vacuum cleaner") doit figurer dans les métadonnées
+  // Exclure vitraux, œuvres d'art et édifices religieux (sauf si le texte en parle)
+  if (hasDisallowedArtOrReligious(metaText, analysis, concept)) {
+    return 0;
+  }
+
+  // Le nom concret principal de la requête (ex: "vacuum" pour "robot vacuum cleaner") doit figurer dans les métadonnées
   const mainNoun = extractMainNoun(rawQuery);
   if (mainNoun && !metaText.includes(mainNoun)) {
     return 0;

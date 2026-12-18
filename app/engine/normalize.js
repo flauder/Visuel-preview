@@ -89,6 +89,10 @@ export function normalizeSlide(raw) {
   if (s.dataSource === 'user' || s.dataSource === 'ai' || s.dataSource === 'example') out.dataSource = s.dataSource;
   if (typeof s.why === 'string' && s.why.trim()) out.why = s.why.trim();
   if (s.quality && typeof s.quality === 'object') out.quality = s.quality;
+  if (typeof s.visualDirective === 'string' && s.visualDirective.trim()) out.visualDirective = s.visualDirective.trim();
+  if (Array.isArray(s.cycleSteps) && s.cycleSteps.length) out.cycleSteps = s.cycleSteps.map(String);
+  if (typeof s.sideFlip === 'boolean') out.sideFlip = s.sideFlip;
+  if (typeof s.directionId === 'string' && s.directionId.trim()) out.directionId = s.directionId.trim();
 
   return out;
 }

@@ -387,12 +387,84 @@ export function buildWhy(analysis, context = {}) {
   return `Composition « ${analysis.recommendedFamily} » retenue pour une intention ${analysis.intent.toLowerCase()}${rolePart}, adaptée au public ${aud} avec un objectif « ${obj} ».`;
 }
 
+function capitalizeFirst(s) {
+  const t = String(s || '').trim();
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : '';
+}
+
+/**
+ * Cause B.6: Détecte 3 ou 4 verbes d'action successifs à l'infinitif (ex: « Observer, planifier, agir, vérifier. »)
+ */
+export function extractCycleVerbs(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return [];
+  const sentences = raw.split(/[.!?;\n]+/).map(s => s.trim()).filter(Boolean);
+  for (const sent of sentences) {
+    const parts = sent.split(/\s*,\s*|\s+et\s+|\s*→\s*|\s*>\s*/i).map(p => p.trim()).filter(Boolean);
+    if (parts.length < 3 || parts.length > 4) continue;
+    const isInfVerb = p => {
+      const words = p.split(/\s+/).filter(Boolean);
+      if (words.length < 1 || words.length > 2) return false;
+      const n = normalizeText(words[0]).replace(/[^a-z]/g, '');
+      return n.length >= 4 && /(er|ir|re|oir)$/.test(n);
+    };
+    if (parts.every(isInfVerb)) {
+      return parts.map(capitalizeFirst);
+    }
+  }
+  return [];
+}
+
+/**
+ * Cause B.5: Détecte une énumération de 3 ou 4 éléments (séparés par virgules, « et » ou retours à la ligne)
+ */
+export function extractEnumerationItems(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return [];
+  if (extractCycleVerbs(raw).length >= 3) return [];
+  const cleaned = raw.replace(/[.!?]+$/, '').trim();
+  // Préfère le découpage par lignes si 3-4 lignes, sinon par virgules / « et »
+  const byLine = cleaned.split(/\n+/).map(s => s.replace(/^[-•*–—\d.)\s]+/, '').trim()).filter(Boolean);
+  let items = byLine.length >= 3 && byLine.length <= 4
+    ? byLine
+    : cleaned.split(/\s*,\s*|\s+et\s+/i).map(s => s.trim()).filter(Boolean);
+  if (items.length < 3 || items.length > 4) return [];
+  // Chaque élément doit être un syntagme de 2 à 12 mots (pas une phrase complexe multi-propositions)
+  const valid = items.every(it => {
+    const wc = it.split(/\s+/).filter(Boolean).length;
+    return wc >= 2 && wc <= 12 && !/[.!?]/.test(it);
+  });
+  return valid ? items.map(capitalizeFirst) : [];
+}
+
+function resolveDirectiveRule(visualDirective) {
+  const n = normalizeText(visualDirective || '');
+  if (!n) return null;
+  if (/\b(boucle|cycle|etape\w*|processus|frise)\b/.test(n)) {
+    return { rule: 'R0', intent: 'Processus', family: 'Processus', confidence: 0.95 };
+  }
+  if (/\b(schema|pilier\w*|colonne\w*|diagramme)\b/.test(n)) {
+    return { rule: 'R0', intent: 'Explication', family: 'Schéma pédagogique', confidence: 0.95 };
+  }
+  if (/\b(compar\w*|avant|apres|diptyque)\b/.test(n)) {
+    return { rule: 'R0', intent: 'Comparaison', family: 'Comparaison', confidence: 0.95 };
+  }
+  if (/\b(citation|quote)\b/.test(n)) {
+    return { rule: 'R0', intent: 'Citation', family: 'Citation', confidence: 0.95 };
+  }
+  if (/\b(photo\w*|image|scene|visuel)\b/.test(n)) {
+    return { rule: 'R0', intent: 'Métaphore', family: 'Photographie immersive', confidence: 0.95 };
+  }
+  return null;
+}
+
 export function analyzeSlide(slide = {}, context = {}) {
   const title = String(slide.title || '').trim();
   const caption = String(slide.caption || '').trim();
   const leftCol = String(slide.leftCol || '').trim();
   const rightCol = String(slide.rightCol || '').trim();
   const chartData = String(slide.chartData || '').trim();
+  const visualDirective = String(slide.visualDirective || '').trim();
   const titleAndCaption = `${title} ${caption}`.trim();
   const fullText = `${title} ${caption} ${leftCol} ${rightCol} ${chartData}`.trim();
   const normFull = normalizeText(fullText);
@@ -404,8 +476,20 @@ export function analyzeSlide(slide = {}, context = {}) {
   const { foundFr, foundEn } = extractConcreteNouns(slide);
   const abstractFound = hasAbstractNotion(fullText);
   const hasUserChartData = slide.dataSource === 'user' && !!chartData;
+  const cycleSteps = Array.isArray(slide.cycleSteps) && slide.cycleSteps.length >= 3
+    ? slide.cycleSteps
+    : extractCycleVerbs(caption || title);
+  const enumItems = Array.isArray(slide.pillars) && slide.pillars.length >= 3 && slide.pillars.length <= 4
+    ? slide.pillars
+    : extractEnumerationItems(caption);
 
   const matches = [];
+
+  // R0 (Cause B.8): La consigne visuelle prime sur tout autre signal
+  const dirRule = resolveDirectiveRule(visualDirective);
+  if (dirRule) {
+    matches.push(dirRule);
+  }
 
   // R1: Dernière slide (si deck > 1) ou injonction CTA
   const isLast = total > 1 && index === total - 1;
@@ -442,10 +526,17 @@ export function analyzeSlide(slide = {}, context = {}) {
     matches.push({ rule: 'R5', intent: 'Comparaison', family: 'Comparaison', confidence: 0.9 });
   }
 
-  // R6: Processus
-  const hasProcess = /\b(etape\w*|puis|d abord|ensuite|enfin|phase\s*\d)\b/.test(normFull) || /(?:^|\s)[1-5]\s*[.)→]/.test(fullText);
+  // R6 (Cause B.6): Processus (3-4 verbes d'action successifs, boucle/cycle, ou étapes numérotées)
+  const hasProcess = cycleSteps.length >= 3
+    || /\b(etape\s*\d|etapes|puis|d abord|ensuite|enfin|phase\s*\d|boucle|cycle)\b/.test(normFull)
+    || /(?:^|\s)[1-5]\s*[.)→]/.test(fullText);
   if (hasProcess) {
     matches.push({ rule: 'R6', intent: 'Processus', family: 'Processus', confidence: 0.9 });
+  }
+
+  // R7b (Cause B.5): Énumération de 3 ou 4 éléments -> Schéma pédagogique (piliers)
+  if (enumItems.length >= 3 && enumItems.length <= 4) {
+    matches.push({ rule: 'R7b', intent: 'Explication', family: 'Schéma pédagogique', confidence: 0.9 });
   }
 
   // R7: Explication
@@ -518,6 +609,9 @@ export function analyzeSlide(slide = {}, context = {}) {
     scene,
     numbers: numbers.withUnits.length ? numbers.withUnits.map(n => n.raw) : numbers.allNums,
     recommendedFamily: primary.family,
+    ...(cycleSteps.length >= 3 ? { cycleSteps } : {}),
+    ...(enumItems.length >= 3 ? { enumItems } : {}),
+    ...(visualDirective ? { visualDirective } : {}),
     ...(primary.chartSubtype ? { chartSubtype: primary.chartSubtype } : {}),
     textHash: hashSlideText(slide)
   };

@@ -3,10 +3,11 @@
  */
 
 import { normalizeDeckPayload, safeJsonParse, MAX_GENERATED_SLIDES } from './engine/normalize.js';
-import { parseBrief, isDuplicateCaption } from './engine/semantic.js';
+import { isDuplicateCaption } from './engine/semantic.js';
+import { parseBrief } from './engine/brief.js';
 import { analyzeDeck } from './engine/narrative.js';
-import { generateConceptsForDeck, mergeGeminiConcepts } from './engine/creative.js';
-import { familyToKind, hasCycleSteps } from './engine/layout.js';
+import { generateConceptsForDeck, mergeGeminiConcepts, buildThreeDirections } from './engine/creative.js';
+import { familyToKind, hasCycleSteps, resolvePalette } from './engine/layout.js';
 
 const KEY_STORAGE = 'studio.geminiKey';
 const LEGACY_KEYS = ['studio.da.geminiKey', 'studio.v4.geminiKey', 'studio-executif-gemini-key'];
@@ -74,13 +75,22 @@ export async function analyzeWithDA({ idea, audience = 'Dirigeants', objective =
   const key = getGeminiKey();
   if (!key) return generateLocalStoryboard({ idea, audience, objective, tone, format, pageCount, imageStyle });
 
+  const brief = parseBrief(idea);
+  const s = brief.settings || {};
+  const effAudience = s.audience || audience;
+  const effObjective = s.objective || objective;
+  const effTone = s.tone || tone;
+  const effFormat = s.format || format;
+  const effPageCount = brief.plan.length ? brief.plan.length : (s.pageCount || pageCount);
+  const palette = resolvePalette(s);
+
   const styleDesc = STYLE_PROMPTS[imageStyle] || STYLE_PROMPTS.photoreal;
-  const isAuto = pageCount === 'auto';
-  const isOnePage = Number(pageCount) === 1;
-  const ratioLabel = format === '16:9' ? 'Présentation 16:9' : 'Carrousel LinkedIn 4:5';
+  const isAuto = effPageCount === 'auto';
+  const isOnePage = Number(effPageCount) === 1;
+  const ratioLabel = effFormat === '16:9' ? 'Présentation 16:9' : 'Carrousel LinkedIn 4:5';
   const formatInstruction = isAuto
     ? `${ratioLabel} au nombre de pages optimal que TU choisis (1 page si une infographie/visuel fort suffit, sinon 5 à 10 pages)`
-    : isOnePage ? `VISUEL UNIQUE 1 PAGE (${format})` : `${ratioLabel} de EXACTEMENT ${pageCount} pages`;
+    : isOnePage ? `VISUEL UNIQUE 1 PAGE (${effFormat})` : `${ratioLabel} de EXACTEMENT ${effPageCount} pages`;
 
   const pageRules = isOnePage
     ? `- Crée EXACTEMENT 1 seule slide autonome et complète (pas de pagination).
@@ -91,7 +101,7 @@ export async function analyzeWithDA({ idea, audience = 'Dirigeants', objective =
 - INTERDICTION ABSOLUE D'INVENTER DES CHIFFRES : n'utilise "metrics", "radar", "bar", "line", "donut" que si l'utilisateur fournit des données chiffrées. Sinon utilise "photo", "photo-round", "typo", "split", "pillars", "cycle", "timeline", "quote".`;
 
   const sys = `Tu es un Directeur Artistique éditorial d'exception.
-Tu conçois : ${formatInstruction}, pour le public "${audience}", objectif "${objective}", ton "${tone}", style visuel "${imageStyle}".
+Tu conçois : ${formatInstruction}, pour le public "${effAudience}", objectif "${effObjective}", ton "${effTone}", style visuel "${imageStyle}".
 
 Renvoie UNIQUEMENT un objet JSON valide (sans markdown) :
 {
@@ -126,6 +136,7 @@ Renvoie UNIQUEMENT un objet JSON valide (sans markdown) :
 }
 Règles strictes :
 ${pageRules}
+- Ne jamais inclure de consignes (Public, Direction artistique, Signature, Sujet, Représente…) ni d'étiquettes génériques dans le texte des slides.
 - Français impeccable, concis, très lisible sur mobile et PC.`;
 
   const userMsg = refineNote
@@ -165,16 +176,22 @@ ${pageRules}
   if (!match) throw new Error('Format JSON inattendu renvoyé par Gemini.');
   const parsed = safeJsonParse(match[0], 'Réponse DA Gemini');
   const normalized = normalizeDeckPayload(parsed, { maxSlides: MAX_GENERATED_SLIDES, label: 'Réponse DA Gemini' });
-  const enrichedSlides = generateConceptsForDeck(
-    analyzeDeck(normalized.slides, {
-      theme: parsed.theme || idea.slice(0, 48),
-      audience,
-      objective,
-      tone
-    }),
-    { theme: parsed.theme || idea.slice(0, 48), audience, objective, tone }
-  );
-  return { ...normalized, slides: enrichedSlides, mode: 'gemini' };
+  const ctx = {
+    theme: s.subject || parsed.theme || idea.slice(0, 48),
+    audience: effAudience,
+    objective: effObjective,
+    tone: effTone
+  };
+  const enrichedSlides = generateConceptsForDeck(analyzeDeck(normalized.slides, ctx), ctx);
+  const directions = buildThreeDirections(enrichedSlides, ctx, palette);
+  return {
+    ...normalized,
+    parsedParams: s,
+    palette,
+    directions,
+    slides: directions[0]?.slides || enrichedSlides,
+    mode: 'gemini'
+  };
 }
 
 export async function generateImageWithGemini(prompt, signal = null, aspectRatio = '16:9') {
@@ -617,104 +634,47 @@ export async function urlToSafeDataUrl(url, fallbackThumb = '', signal = null) {
   return null;
 }
 
-function buildSlideFromPageBlock(block, idx, total) {
-  const header = String(block.header || '').trim();
-  const details = Array.isArray(block.details) ? block.details.map(s => String(s || '').trim()).filter(Boolean) : [];
-  const roleOnlyRe = /^(?:couverture|cover|accroche|ouverture|introduction|intro|conclusion|cl[oô]ture|cta|appel\s+[àa]\s+l['’]action|fermeture)$/i;
-
-  let title = header;
-  const bodyLines = [];
-  const pillars = [];
-  const chartLines = [];
-  let leftCol = '';
-  let rightCol = '';
-  let quote = '';
-
-  for (let i = 0; i < details.length; i++) {
-    const line = details[i];
-    const titleM = line.match(/^(?:titre|accroche|headline)\s*[:—–-]\s*(.+)$/i);
-    if (titleM && (!title || roleOnlyRe.test(title))) {
-      title = titleM[1].trim();
-      continue;
-    }
-    const subM = line.match(/^(?:sous-?titre|conclusion|texte|corps|message|d[eé]tail)\s*[:—–-]\s*(.+)$/i);
-    if (subM) {
-      bodyLines.push(subM[1].trim());
-      continue;
-    }
-    const leftM = line.match(/^(?:avant|gauche|sans|option\s*a)\s*[:—–-]\s*(.+)$/i);
-    if (leftM) { leftCol = leftM[1].trim(); continue; }
-    const rightM = line.match(/^(?:apr[eè]s|droite|avec|option\s*b)\s*[:—–-]\s*(.+)$/i);
-    if (rightM) { rightCol = rightM[1].trim(); continue; }
-
-    // Bullet / numbered list item
-    const bulletM = line.match(/^(?:[-•*–—]|\d+[.)])\s+(.+)$/);
-    if (bulletM) {
-      const item = bulletM[1].trim();
-      const chartM = item.match(/^([^:|]{2,24})\s*[:=]\s*(\d+(?:[.,]\d+)?(?:\s*\|\s*\d+(?:[.,]\d+)?)?)\s*%?$/);
-      if (chartM) chartLines.push(`${chartM[1].trim()} : ${chartM[2].trim()}`);
-      else pillars.push(item);
-      continue;
-    }
-
-    const chartM = line.match(/^([^:|]{2,24})\s*[:=]\s*(\d+(?:[.,]\d+)?(?:\s*\|\s*\d+(?:[.,]\d+)?)?)\s*%?$/);
-    if (chartM) {
-      chartLines.push(`${chartM[1].trim()} : ${chartM[2].trim()}`);
-      continue;
-    }
-
-    if (/^[«"].+[»"]$/.test(line)) {
-      quote = line.replace(/^[«"]|[»"]$/g, '').trim();
-      continue;
-    }
-
-    if (!title || roleOnlyRe.test(title)) {
-      title = line;
-    } else {
-      bodyLines.push(line);
-    }
-  }
-
-  if (!title) title = bodyLines.shift() || `Page ${block.num || idx + 1}`;
-  let caption = bodyLines.join(' ').trim();
-  if (isDuplicateCaption(title, caption)) caption = '';
-
-  const hasUserChart = chartLines.length >= 2;
+function buildSlideFromPlanItem(item, idx, total) {
+  const hasUserChart = Array.isArray(item.chartLines) && item.chartLines.length >= 2;
+  const pillars = Array.isArray(item.bullets) ? item.bullets.slice(0, 6) : [];
   let initialKind = 'photo';
   if (idx === 0) initialKind = 'cover';
   else if (idx === total - 1 && total > 1) initialKind = 'closing';
   else if (hasUserChart) initialKind = 'bar';
-  else if (quote) initialKind = 'quote';
-  else if (leftCol && rightCol) initialKind = 'split';
+  else if (item.quote) initialKind = 'quote';
+  else if (item.leftCol && item.rightCol) initialKind = 'split';
   else if (pillars.length >= 2) initialKind = 'pillars';
 
   return {
     kind: initialKind,
-    title,
-    caption,
-    leftCol,
-    rightCol,
-    pillars: pillars.slice(0, 6),
-    quote,
-    chartData: hasUserChart ? chartLines.join('\n') : '',
+    title: item.title,
+    caption: isDuplicateCaption(item.title, item.caption) ? '' : item.caption,
+    leftCol: item.leftCol || '',
+    rightCol: item.rightCol || '',
+    pillars,
+    quote: item.quote || '',
+    chartData: hasUserChart ? item.chartLines.join('\n') : '',
     ...(hasUserChart ? { dataSource: 'user' } : {}),
+    visualDirective: item.visualDirective || '',
     visualMetaphor: '',
     imagePrompt: '',
     image: ''
   };
 }
 
-/* 100% free local deterministic pipeline (parseBrief -> analyzeDeck -> generateConceptsForDeck -> familyToKind) */
+/* 100% free local deterministic pipeline (brief.js -> analyzeDeck -> generateConceptsForDeck -> resolvePalette -> buildThreeDirections) */
 export function generateLocalStoryboard({ idea, audience = 'Dirigeants', objective = 'expliquer', tone = 'sobre', pageCount, imageStyle }) {
   const parsed = parseBrief(idea);
-  const effAudience = parsed.params.audience || audience || 'Dirigeants';
-  const effObjective = parsed.params.objective || objective || 'expliquer';
-  const effTone = parsed.params.tone || tone || 'sobre';
-  const effPages = parsed.pages.length ? parsed.pages.length : (parsed.params.pageCount || pageCount);
+  const settings = parsed.settings;
+  const effAudience = settings.audience || audience || 'Dirigeants';
+  const effObjective = settings.objective || objective || 'expliquer';
+  const effTone = settings.tone || tone || 'sobre';
+  const effPages = parsed.plan.length ? parsed.plan.length : (settings.pageCount || pageCount);
   const styleDesc = STYLE_PROMPTS[imageStyle] || STYLE_PROMPTS.photoreal;
+  const palette = resolvePalette(settings);
 
-  const firstTitle = parsed.params.theme
-    || (parsed.pages[0]?.header || parsed.pages[0]?.details?.[0])
+  const firstTitle = settings.theme
+    || parsed.plan[0]?.title
     || parsed.contentLines[0]
     || 'Votre idée structurée.';
   const theme = String(firstTitle).slice(0, 60);
@@ -722,9 +682,9 @@ export function generateLocalStoryboard({ idea, audience = 'Dirigeants', objecti
 
   let rawSlides = [];
 
-  if (parsed.pages.length > 0) {
+  if (parsed.plan.length > 0) {
     // Plan explicite « Page 1 — … », « Page 2 — … » : aucune page perdue
-    rawSlides = parsed.pages.map((p, i) => buildSlideFromPageBlock(p, i, parsed.pages.length));
+    rawSlides = parsed.plan.map((p, i) => buildSlideFromPlanItem(p, i, parsed.plan.length));
   } else if (Number(effPages) === 1) {
     const title = (parsed.contentLines[0] || theme).slice(0, 80);
     const points = parsed.contentLines.slice(1);
@@ -802,37 +762,48 @@ export function generateLocalStoryboard({ idea, audience = 'Dirigeants', objecti
   const concepted = generateConceptsForDeck(analyzed, ctx);
   const enrichedSlides = concepted.map((s, idx) => {
     const chosen = s.concepts?.[s.conceptChosen?.index ?? 0];
+    const cycleSteps = s.analysis?.cycleSteps || [];
+    const enumItems = s.analysis?.enumItems || [];
+    const pillars = s.pillars?.length ? s.pillars : enumItems;
     let resolvedKind = s.kind;
     if (s.kind !== 'infographic') {
-      const mapped = chosen ? familyToKind(chosen.family, s) : s.kind;
+      const recFamily = s.analysis?.recommendedFamily || chosen?.family || '';
+      const mapped = chosen ? familyToKind(s.analysis?.rule === 'R0' || s.analysis?.rule === 'R7b' || cycleSteps.length >= 3 ? recFamily : chosen.family, { ...s, pillars, cycleSteps }) : s.kind;
       if (idx === 0 && (mapped === 'photo' || mapped === 'photo-round')) resolvedKind = 'cover';
-      else if (idx === concepted.length - 1 && concepted.length > 1 && s.kind === 'closing' && mapped === 'typo') resolvedKind = 'closing';
-      else if (mapped === 'cycle' && !hasCycleSteps(s)) resolvedKind = s.pillars?.length ? 'timeline' : 'typo';
-      else if (mapped === 'pillars' && (!s.pillars || !s.pillars.length)) resolvedKind = 'typo';
-      else if (mapped === 'timeline' && (!s.pillars || !s.pillars.length)) resolvedKind = 'typo';
+      else if (idx === concepted.length - 1 && concepted.length > 1 && (s.kind === 'closing' || mapped === 'typo')) resolvedKind = 'closing';
+      else if (mapped === 'cycle' && !hasCycleSteps({ ...s, cycleSteps })) resolvedKind = pillars.length ? 'timeline' : 'typo';
+      else if (mapped === 'pillars' && !pillars.length) resolvedKind = 'typo';
+      else if (mapped === 'timeline' && !pillars.length) resolvedKind = 'typo';
       else resolvedKind = mapped;
     }
     const cleanCaption = isDuplicateCaption(s.title, s.caption) ? '' : s.caption;
     return {
       ...s,
       kind: resolvedKind,
+      pillars,
+      ...(cycleSteps.length >= 3 ? { cycleSteps } : {}),
       caption: cleanCaption,
       imagePrompt: chosen?.imagePrompt || s.imagePrompt || ''
     };
   });
 
+  // Cause E: 3 directions complètes du deck (Métaphore, Réel, Typographique) partageant la palette du brief
+  const directions = buildThreeDirections(enrichedSlides, ctx, palette);
+
   return {
     mode: 'local',
     theme: theme.slice(0, 48),
-    parsedParams: parsed.params,
-    summary: `Plan de ${enrichedSlides.length} page${enrichedSlides.length > 1 ? 's' : ''} prêt (${effAudience}), 3 propositions créatives générées par slide.`,
-    spokenReply: `J’ai structuré votre brief en ${enrichedSlides.length} pages pour votre public ${effAudience}.`,
+    parsedParams: settings,
+    palette,
+    directions,
+    summary: `Plan de ${enrichedSlides.length} page${enrichedSlides.length > 1 ? 's' : ''} prêt (${effAudience}), 3 directions complètes générées.`,
+    spokenReply: `J’ai structuré votre brief en ${enrichedSlides.length} pages et préparé 3 directions visuelles pour votre public ${effAudience}.`,
     tips: [
+      'Basculez entre les 3 directions (Métaphore, Réel, Typographique) en haut du Studio.',
       'Aucun chiffre n’a été inventé : ajoutez vos propres données si vous voulez un graphique.',
-      'Choisissez parmi les 3 propositions (A, B, C) sur chaque slide dans le Studio.',
       'Renseignez votre clé gratuite Gemini (en haut à droite) pour générer des visuels sur mesure.'
     ],
-    slides: enrichedSlides
+    slides: directions[0].slides
   };
 }
 
