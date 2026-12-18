@@ -611,80 +611,85 @@ function drawInfographicPage(ctx, slide, meta, W, H, M, T, fontCfg, cornerCfg) {
   }
 }
 
-function drawVisualStyleDecor(ctx, W, H, M, T, styleId, index) {
+export const MAX_SLIDE_DECORS = 2;
+
+function drawVisualStyleDecor(ctx, W, H, M, T, styleId, index, initialDecors = 0) {
+  let decors = initialDecors;
+  const takeDecor = () => {
+    if (decors >= MAX_SLIDE_DECORS) return false;
+    decors++;
+    return true;
+  };
   ctx.save();
   if (styleId === 'magazine') {
-    ctx.strokeStyle = T.ink;
-    ctx.globalAlpha = 0.045;
-    ctx.lineWidth = 1;
-    const step = 72;
-    for (let x = step; x < W; x += step) {
-      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+    // 2 décors max : barre supérieure + numéro discret (pas de cumul grille + barre + numéro + cadre)
+    if (takeDecor()) {
+      ctx.fillStyle = T.accent;
+      ctx.fillRect(0, 0, W, 10);
     }
-    for (let y = step; y < H; y += step) {
-      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+    if (takeDecor()) {
+      ctx.globalAlpha = 0.08;
+      ctx.fillStyle = T.accent;
+      ctx.font = '800 200px Inter, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(String(index + 1).padStart(2, '0'), W - M + 12, 230);
     }
-    ctx.globalAlpha = 0.08;
-    ctx.fillStyle = T.accent;
-    ctx.font = '800 220px Inter, sans-serif';
-    ctx.textAlign = 'right';
-    ctx.fillText(String(index + 1).padStart(2, '0'), W - M + 12, 240);
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = T.accent;
-    ctx.fillRect(0, 0, W, 12);
-    ctx.fillRect(M, 98, 74, 8);
   } else if (styleId === 'neon') {
-    const g1 = ctx.createRadialGradient(W * 0.88, H * 0.12, 10, W * 0.88, H * 0.12, W * 0.55);
-    g1.addColorStop(0, T.accent);
-    g1.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.globalAlpha = 0.24;
-    ctx.fillStyle = g1;
-    ctx.fillRect(0, 0, W, H);
-    const g2 = ctx.createRadialGradient(W * 0.12, H * 0.9, 10, W * 0.12, H * 0.9, W * 0.45);
-    g2.addColorStop(0, T.accentLight);
-    g2.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.globalAlpha = 0.18;
-    ctx.fillStyle = g2;
-    ctx.fillRect(0, 0, W, H);
-    ctx.globalAlpha = 0.75;
-    ctx.strokeStyle = T.accent;
-    ctx.lineWidth = 4;
-    const b = 34;
-    ctx.beginPath(); ctx.moveTo(24, 24 + b); ctx.lineTo(24, 24); ctx.lineTo(24 + b, 24); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(W - 24 - b, 24); ctx.lineTo(W - 24, 24); ctx.lineTo(W - 24, 24 + b); ctx.stroke();
+    if (takeDecor()) {
+      const g1 = ctx.createRadialGradient(W * 0.88, H * 0.12, 10, W * 0.88, H * 0.12, W * 0.55);
+      g1.addColorStop(0, T.accent);
+      g1.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = 0.22;
+      ctx.fillStyle = g1;
+      ctx.fillRect(0, 0, W, H);
+    }
+    if (takeDecor()) {
+      ctx.globalAlpha = 0.75;
+      ctx.strokeStyle = T.accent;
+      ctx.lineWidth = 3;
+      const b = 34;
+      ctx.beginPath(); ctx.moveTo(24, 24 + b); ctx.lineTo(24, 24); ctx.lineTo(24 + b, 24); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(W - 24 - b, 24); ctx.lineTo(W - 24, 24); ctx.lineTo(W - 24, 24 + b); ctx.stroke();
+    }
   } else if (styleId === 'bauhaus') {
-    ctx.globalAlpha = 0.18;
-    ctx.fillStyle = T.accent;
-    ctx.beginPath(); ctx.arc(W - 40, 60, 190, 0, Math.PI * 2); ctx.fill();
-    ctx.globalAlpha = 0.13;
-    ctx.fillStyle = T.accentLight;
-    ctx.beginPath(); ctx.arc(70, H - 50, 150, 0, Math.PI * 2); ctx.fill();
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = T.accent;
-    roundRect(ctx, M - 24, 122, 9, 150, 5); ctx.fill();
+    if (takeDecor()) {
+      ctx.globalAlpha = 0.16;
+      ctx.fillStyle = T.accent;
+      ctx.beginPath(); ctx.arc(W - 40, 60, 180, 0, Math.PI * 2); ctx.fill();
+    }
+    if (takeDecor()) {
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = T.accent;
+      roundRect(ctx, M - 24, 122, 8, 140, 4); ctx.fill();
+    }
   } else if (styleId === 'glass') {
-    ctx.globalAlpha = 0.16;
-    ctx.fillStyle = T.accent;
-    ctx.beginPath(); ctx.ellipse(W * 0.82, H * 0.16, 260, 170, -0.35, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = T.accentLight;
-    ctx.beginPath(); ctx.ellipse(W * 0.18, H * 0.84, 240, 150, 0.3, 0, Math.PI * 2); ctx.fill();
-    ctx.globalAlpha = 0.6;
-    ctx.strokeStyle = T.surface;
-    ctx.lineWidth = 3;
-    roundRect(ctx, 26, 26, W - 52, H - 52, 32); ctx.stroke();
+    if (takeDecor()) {
+      ctx.globalAlpha = 0.16;
+      ctx.fillStyle = T.accent;
+      ctx.beginPath(); ctx.ellipse(W * 0.82, H * 0.16, 250, 160, -0.35, 0, Math.PI * 2); ctx.fill();
+    }
+    if (takeDecor()) {
+      ctx.globalAlpha = 0.55;
+      ctx.strokeStyle = T.surface;
+      ctx.lineWidth = 2;
+      roundRect(ctx, 26, 26, W - 52, H - 52, 28); ctx.stroke();
+    }
   } else if (styleId === 'luxe') {
-    ctx.globalAlpha = 0.4;
-    ctx.strokeStyle = T.accent;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(24, 24, W - 48, H - 48);
-    ctx.globalAlpha = 0.18;
-    ctx.strokeStyle = T.ink;
-    ctx.lineWidth = 1;
-    ctx.strokeRect(34, 34, W - 68, H - 68);
-    ctx.globalAlpha = 0.28;
-    ctx.beginPath(); ctx.moveTo(M, 86); ctx.lineTo(W - M, 86); ctx.stroke();
+    if (takeDecor()) {
+      ctx.globalAlpha = 0.4;
+      ctx.strokeStyle = T.accent;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(24, 24, W - 48, H - 48);
+    }
+    if (takeDecor()) {
+      ctx.globalAlpha = 0.28;
+      ctx.strokeStyle = T.ink;
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(M, 86); ctx.lineTo(W - M, 86); ctx.stroke();
+    }
   }
   ctx.restore();
+  return decors;
 }
 
 function drawStyledCoverImage(ctx, img, x, y, w, h, radius, styleId, T, focal = { fx: 0.5, fy: 0.5 }, overlay = 'none') {
@@ -734,47 +739,151 @@ function drawStyledCoverImage(ctx, img, x, y, w, h, radius, styleId, T, focal = 
   ctx.restore();
 }
 
-function drawTypoSlide(ctx, slide, layout, T, fontCfg, meta, W, H, M) {
+function drawTypoSlide(ctx, slide, layout, T, fontCfg, meta, W, H, M, usedDecors = 0) {
   const isWide = meta.format === '16:9';
-  const box = layout.textBox;
   const weight = fontCfg.titleWeight || (T.isExec ? 400 : 800);
-  // Subtle 1px editorial hairline frame
+  const frameTop = 106;
+  const frameH = H - 170;
+  const padX = M + 40;
+  const maxW = W - M * 2 - 80;
+  const hasCaption = !!(slide.caption && !isDuplicateCaption(slide.title, slide.caption));
+
   ctx.save();
-  ctx.strokeStyle = T.line || (T.isExec ? '#2b2a27' : 'rgba(10,17,48,0.14)');
-  ctx.lineWidth = 1;
-  ctx.strokeRect(M + 0.5, 106.5, W - M * 2 - 1, H - 170);
+  // Maximum 2 décors par slide : n'ajoute le cadre filet que si le budget décor le permet
+  if (usedDecors < MAX_SLIDE_DECORS) {
+    ctx.strokeStyle = T.line || (T.isExec ? '#2b2a27' : 'rgba(10,17,48,0.14)');
+    ctx.lineWidth = 1;
+    ctx.strokeRect(M + 0.5, frameTop + 0.5, W - M * 2 - 1, frameH - 1);
+  }
+
+  const maxLines = (slide.title || '').length > 60 ? 4 : 3;
+  let ft = fitTitle(ctx, slide.title || '', maxW, maxLines, layout.titleSize + 6, 26, fontCfg.titleFont, fontCfg.uppercase, weight);
+  let body = hasCaption
+    ? fitBodyText(ctx, slide.caption, maxW, Math.round(frameH * 0.36), isWide ? 28 : 30, 18, '400', 'Inter, sans-serif', 1.42)
+    : { size: 0, lines: [], lineHeight: 0 };
+
+  const eyebrowBlockH = 56;
+  const measureBlockH = (titleRes, bodyRes) => {
+    const titleH = titleRes.lines.length * (titleRes.size * layout.lineHeight);
+    const bodyH = bodyRes.lines.length ? (32 + bodyRes.lines.length * bodyRes.lineHeight) : 0;
+    return eyebrowBlockH + titleH + bodyH;
+  };
+
+  let blockH = measureBlockH(ft, body);
+  // Si le texte occupe moins de la moitié de la hauteur, agrandir le titre puis centrer verticalement
+  if (blockH < frameH * 0.5) {
+    const grown = fitTitle(ctx, slide.title || '', maxW, maxLines + 1, Math.round(layout.titleSize * 1.32), 28, fontCfg.titleFont, fontCfg.uppercase, weight);
+    if (grown.size >= ft.size) {
+      ft = grown;
+      blockH = measureBlockH(ft, body);
+    }
+  }
+  const blockTop = blockH < frameH * 0.65
+    ? frameTop + Math.round((frameH - blockH) / 2)
+    : frameTop + (isWide ? 48 : 72);
 
   // Context eyebrow label in spaced uppercase
   const eyebrow = (slide.narrativeRole || meta.theme || 'THÈSE').toUpperCase();
   ctx.fillStyle = T.accent;
   ctx.font = `600 ${isWide ? 16 : 18}px Inter, sans-serif`;
   ctx.textAlign = 'left';
-  ctx.fillText(eyebrow.split('').join(' '), M + 40, isWide ? 174 : 210, W - M * 2 - 80);
+  ctx.fillText(eyebrow.split('').join(' '), padX, blockTop + 18, maxW);
 
   // Accent 1px rule under eyebrow
   ctx.strokeStyle = T.accent;
   ctx.lineWidth = T.isExec ? 1 : 2;
   ctx.beginPath();
-  ctx.moveTo(M + 40, (isWide ? 194 : 232) + 0.5);
-  ctx.lineTo(M + 104, (isWide ? 194 : 232) + 0.5);
+  ctx.moveTo(padX, blockTop + 36.5);
+  ctx.lineTo(padX + 64, blockTop + 36.5);
   ctx.stroke();
 
   // Monumental title
   ctx.fillStyle = T.ink;
-  const maxW = W - M * 2 - 80;
-  const maxLines = (slide.title || '').length > 60 ? 4 : 3;
-  const ft = fitTitle(ctx, slide.title || '', maxW, maxLines, layout.titleSize + 6, 26, fontCfg.titleFont, fontCfg.uppercase);
   ctx.font = `${weight} ${ft.size}px ${fontCfg.titleFont}`;
-  const startY = isWide ? 280 : 360;
-  ft.lines.forEach((l, i) => ctx.fillText(l, M + 40, startY + i * (ft.size * layout.lineHeight), maxW));
-  const afterTitle = startY + ft.lines.length * (ft.size * layout.lineHeight) + 32;
+  const titleStartY = blockTop + eyebrowBlockH + ft.size;
+  ft.lines.forEach((l, i) => ctx.fillText(l, padX, titleStartY + i * (ft.size * layout.lineHeight), maxW));
+  const afterTitle = titleStartY + ft.lines.length * (ft.size * layout.lineHeight) + 32;
 
-  if (slide.caption && !isDuplicateCaption(slide.title, slide.caption)) {
-    const availH = Math.max(90, H - afterTitle - 96);
-    const body = fitBodyText(ctx, slide.caption, maxW, availH, isWide ? 28 : 30, 18, '400', 'Inter, sans-serif', 1.42);
+  if (body.lines.length) {
     ctx.fillStyle = T.muted;
     ctx.font = `400 ${body.size}px Inter, sans-serif`;
-    body.lines.forEach((l, i) => ctx.fillText(l, M + 40, afterTitle + i * body.lineHeight, maxW));
+    body.lines.forEach((l, i) => ctx.fillText(l, padX, afterTitle + i * body.lineHeight, maxW));
+  }
+  ctx.restore();
+}
+
+function drawClosingSlide(ctx, slide, layout, T, fontCfg, meta, W, H, M, usedDecors = 0) {
+  const isWide = meta.format === '16:9';
+  const weight = fontCfg.titleWeight || (T.isExec ? 400 : 800);
+  const frameTop = 106;
+  const frameH = H - 170;
+  const padX = M + 40;
+  const maxW = W - M * 2 - 80;
+  const rawTitle = String(slide.title || 'À vous de jouer.').trim();
+  const rawCaption = String(slide.caption || '').trim();
+  const captionHasQuestion = /\?/.test(rawCaption);
+
+  ctx.save();
+  if (usedDecors < MAX_SLIDE_DECORS) {
+    ctx.strokeStyle = T.line || (T.isExec ? '#2b2a27' : 'rgba(10,17,48,0.14)');
+    ctx.lineWidth = 1;
+    ctx.strokeRect(M + 0.5, frameTop + 0.5, W - M * 2 - 1, frameH - 1);
+  }
+
+  // Si la conclusion contient une question : elle devient l'élément principal (en grand, avec l'accent) et l'affirmation passe au-dessus, plus petite
+  const mainText = captionHasQuestion ? rawCaption : rawTitle;
+  const secondaryText = captionHasQuestion ? rawTitle : (isDuplicateCaption(rawTitle, rawCaption) ? '' : rawCaption);
+
+  const mainStartSize = Math.round(layout.titleSize * 1.24);
+  const mainFit = fitTitle(ctx, mainText, maxW, 4, mainStartSize, 30, fontCfg.titleFont, fontCfg.uppercase, weight);
+  const secFit = secondaryText
+    ? fitBodyText(ctx, secondaryText, maxW, Math.round(frameH * 0.25), isWide ? 28 : 30, 18, '500', 'Inter, sans-serif', 1.38)
+    : { size: 0, lines: [], lineHeight: 0 };
+
+  const secH = secFit.lines.length ? secFit.lines.length * secFit.lineHeight + 34 : 0;
+  const mainH = mainFit.lines.length * (mainFit.size * layout.lineHeight);
+  const totalBlockH = secH + mainH + 36;
+  const blockTop = frameTop + Math.max(40, Math.round((frameH - totalBlockH) / 2));
+
+  let curY = blockTop;
+  if (captionHasQuestion) {
+    // Affirmation au-dessus, plus petite
+    if (secFit.lines.length) {
+      ctx.fillStyle = T.muted;
+      ctx.font = `500 ${secFit.size}px Inter, sans-serif`;
+      secFit.lines.forEach((l, i) => ctx.fillText(l, padX, curY + secFit.size + i * secFit.lineHeight, maxW));
+      curY += secFit.lines.length * secFit.lineHeight + 22;
+    }
+    ctx.strokeStyle = T.accent;
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(padX, curY + 0.5); ctx.lineTo(padX + 64, curY + 0.5); ctx.stroke();
+    curY += 28;
+    // Question principale en grand, avec l'accent
+    ctx.fillStyle = T.accent;
+    ctx.font = `${weight} ${mainFit.size}px ${fontCfg.titleFont}`;
+    mainFit.lines.forEach((l, i) => ctx.fillText(l, padX, curY + mainFit.size + i * (mainFit.size * layout.lineHeight), maxW));
+  } else {
+    ctx.strokeStyle = T.accent;
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(padX, curY + 0.5); ctx.lineTo(padX + 64, curY + 0.5); ctx.stroke();
+    curY += 28;
+    ctx.fillStyle = T.ink;
+    ctx.font = `${weight} ${mainFit.size}px ${fontCfg.titleFont}`;
+    mainFit.lines.forEach((l, i) => ctx.fillText(l, padX, curY + mainFit.size + i * (mainFit.size * layout.lineHeight), maxW));
+    curY += mainH + 32;
+    if (secFit.lines.length) {
+      ctx.fillStyle = T.accent;
+      ctx.font = `500 ${secFit.size}px Inter, sans-serif`;
+      secFit.lines.forEach((l, i) => ctx.fillText(l, padX, curY + secFit.size + i * secFit.lineHeight, maxW));
+    }
+  }
+
+  // Pied discret (auteur / signature si renseigné)
+  const footerLine = [meta.author, meta.tagline].filter(Boolean).join(' · ');
+  if (footerLine) {
+    ctx.fillStyle = T.secondary || T.muted;
+    ctx.font = '500 18px Inter, sans-serif';
+    ctx.fillText(footerLine, padX, frameTop + frameH - 28, maxW);
   }
   ctx.restore();
 }
@@ -1484,13 +1593,22 @@ export async function renderSlideToCanvas(canvas, slide, index, total, meta = {}
 
   ctx.fillStyle = T.bg;
   ctx.fillRect(0, 0, W, H);
-  drawBgTexture(ctx, W, H, T, meta.bgTexture);
-  if (!T.isExec) drawVisualStyleDecor(ctx, W, H, M, T, styleId, index);
+  let usedDecors = 0;
+  if (meta.bgTexture && meta.bgTexture !== 'solid') {
+    drawBgTexture(ctx, W, H, T, meta.bgTexture);
+    usedDecors++;
+  }
+  if (!T.isExec) usedDecors = drawVisualStyleDecor(ctx, W, H, M, T, styleId, index, usedDecors);
 
   drawHeaderBar(ctx, slide, meta, T, styleId, W, M, index, total, false);
 
   if (slide.kind === 'typo') {
-    drawTypoSlide(ctx, slide, layout, T, fontCfg, meta, W, H, M);
+    drawTypoSlide(ctx, slide, layout, T, fontCfg, meta, W, H, M, usedDecors);
+    return true;
+  }
+
+  if (slide.kind === 'closing') {
+    drawClosingSlide(ctx, slide, layout, T, fontCfg, meta, W, H, M, usedDecors);
     return true;
   }
 

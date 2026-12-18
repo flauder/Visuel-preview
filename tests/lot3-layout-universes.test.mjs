@@ -251,4 +251,84 @@ test('Slide 7/8 (Point 4): Exécutif sobre utilise strictement Instrument Serif 
   }
 });
 
+test('Slide 8/8 (Point 2): slide CTA avec question en conclusion — question principale en grand avec accent, affirmation plus petite au-dessus', async () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = { fonts: { ready: Promise.resolve() } };
+  const drawn = [];
+  const ctx = {
+    fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: 'left', globalAlpha: 1,
+    scale() {}, save() {}, restore() {}, fillRect() {}, strokeRect() {}, rect() {},
+    beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, arc() {}, clip() {}, drawImage() {}, setLineDash() {},
+    createLinearGradient: () => ({ addColorStop() {} }),
+    createRadialGradient: () => ({ addColorStop() {} }),
+    measureText: t => ({ width: String(t || '').length * 10 }),
+    fillText(t, x, y) { drawn.push({ t: String(t || ''), font: this.font, fill: String(this.fillStyle).toLowerCase(), x, y }); },
+    fill() {}, stroke() {}
+  };
+  try {
+    await renderSlideToCanvas({ width: 0, height: 0, getContext: () => ctx }, {
+      kind: 'closing',
+      title: 'À vous de jouer.',
+      caption: 'Quelle tâche confieriez-vous en premier ?'
+    }, 7, 8, { format: '4:5', themeId: 'executif', universeId: 'executif', fontStyle: 'serif-exec', corners: 'sharp' });
+
+    const aff = drawn.find(d => d.t.includes('À vous de jouer'));
+    const quest = drawn.find(d => d.t.includes('Quelle tâche'));
+    assert.ok(aff && quest, 'Affirmation et question doivent être rendues');
+    assert.ok(aff.y < quest.y, `Affirmation (y=${aff.y}) doit passer au-dessus de la question (y=${quest.y})`);
+    const affSize = parseInt((aff.font.match(/(\d+)px/) || [])[1] || '0', 10);
+    const questSize = parseInt((quest.font.match(/(\d+)px/) || [])[1] || '0', 10);
+    assert.ok(questSize > affSize, `Question (${questSize}px) doit être plus grande que l’affirmation (${affSize}px)`);
+    assert.equal(quest.fill, '#b9a27a', 'La question principale doit utiliser la couleur d’accent');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('Slide 8/8 (Point 3): centrage vertical quand texte court et 2 décors maximum par slide (pas de cumul grille + filigrane + barre + cadre)', async () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = { fonts: { ready: Promise.resolve() } };
+  const drawn = [];
+  const strokeRects = [];
+  const topBars = [];
+  const ctx = {
+    fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: 'left', globalAlpha: 1,
+    scale() {}, save() {}, restore() {}, rect() {},
+    beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, arc() {}, clip() {}, drawImage() {}, setLineDash() {},
+    createLinearGradient: () => ({ addColorStop() {} }),
+    createRadialGradient: () => ({ addColorStop() {} }),
+    measureText: t => ({ width: String(t || '').length * 10 }),
+    fillRect(x, y, w, h) { if (y === 0 && h > 0 && h <= 16 && w === 1080) topBars.push({ x, y, w, h }); },
+    strokeRect(x, y, w, h) { strokeRects.push({ x, y, w, h }); },
+    fillText(t, x, y) { drawn.push({ t: String(t || ''), font: this.font, x, y }); },
+    fill() {}, stroke() {}
+  };
+  try {
+    // 1. Centrage vertical sur texte court
+    await renderSlideToCanvas({ width: 0, height: 0, getContext: () => ctx }, {
+      kind: 'typo',
+      title: 'Clarté.'
+    }, 7, 8, { format: '4:5', themeId: 'executif', universeId: 'executif', fontStyle: 'serif-exec', corners: 'sharp' });
+    const shortTitle = drawn.find(d => d.t === 'Clarté.');
+    assert.ok(shortTitle && shortTitle.y > 500 && shortTitle.y < 900, `Titre court doit être centré verticalement, reçu y=${shortTitle?.y}`);
+
+    // 2. Style magazine + texture grille + typo : 2 décors max (donc PAS de filigrane géant NI de cadre en plus de grille + barre)
+    drawn.length = 0;
+    strokeRects.length = 0;
+    topBars.length = 0;
+    await renderSlideToCanvas({ width: 0, height: 0, getContext: () => ctx }, {
+      kind: 'typo',
+      title: 'Test décors'
+    }, 7, 8, { format: '4:5', themeId: 'terracotta', universeId: 'magazine', visualStyle: 'magazine', bgTexture: 'grid', fontStyle: 'editorial', corners: 'sharp' });
+    const watermark = drawn.find(d => d.t === '08');
+    const outerFrame = strokeRects.find(r => r.w > 800 && r.h > 900);
+    assert.equal(topBars.length, 1, 'Barre supérieure (2e décor après la grille)');
+    assert.equal(watermark, undefined, 'Pas de filigrane 08 en 3e décor');
+    assert.equal(outerFrame, undefined, 'Pas de cadre en 4e décor');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+
 

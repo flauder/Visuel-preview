@@ -99,3 +99,39 @@ test('EF-01 (Page 6): analyzeSlide analyse titre, conclusion, leftCol, rightCol 
   assert.ok(res.numbers.length >= 3, 'Doit extraire les chiffres de caption, leftCol et rightCol');
 });
 
+test('Slide 8/8 (Point 1): règle générale Mot-clé : valeur sur les 8 mots-clés (Signature, Auteur, Public, Format, Ton, Direction artistique, Style, Pages)', async () => {
+  const { parseBrief } = await import('../app/engine/semantic.js');
+  const brief = [
+    'Public : Dirigeants',
+    'Format : 4:5',
+    'Ton : direct',
+    'Direction artistique : Exécutif sobre',
+    'Style : sobre',
+    'Pages : 3',
+    'Auteur : Studio',
+    'Page 1 — Un chatbot répond. Un agent agit.',
+    'Page 2 — Vous fixez l’objectif.',
+    'Page 3 — Passez à l’action.',
+    'Quelle tâche confieriez-vous en premier ?',
+    'Signature : Xavier Flauder'
+  ].join('\n');
+
+  const parsed = parseBrief(brief);
+  assert.equal(parsed.params.audience, 'Dirigeants');
+  assert.equal(parsed.params.format, '4:5');
+  assert.equal(parsed.params.tone, 'direct');
+  assert.equal(parsed.params.universeId, 'executif');
+  assert.equal(parsed.params.style, 'sobre');
+  assert.equal(parsed.params.pageCount, 3);
+  assert.equal(parsed.params.author, 'Xavier Flauder');
+  assert.equal(parsed.pages.length, 3);
+
+  const deck = generateLocalStoryboard({ idea: brief, pageCount: 'auto', imageStyle: 'photoreal' });
+  assert.equal(deck.slides.length, 3);
+  for (const s of deck.slides) {
+    const combined = `${s.title} ${s.caption}`;
+    assert.doesNotMatch(combined, /Signature|Xavier Flauder|Auteur|Public|Format|Direction artistique|Style|Pages/i, `Consigne présente dans le texte de la slide: "${combined}"`);
+  }
+});
+
+

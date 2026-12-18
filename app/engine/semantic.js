@@ -207,7 +207,91 @@ export function isDuplicateCaption(title, caption) {
 }
 
 /**
- * Sépare les consignes (Public, Direction artistique, Format, Ton, Objectif, nombre de pages)
+ * Règle générale « Mot-clé : valeur » : toute ligne de consigne règle un paramètre
+ * et n’apparaît jamais dans le texte d’une slide, quelle que soit sa position dans le brief.
+ */
+function tryParseDirective(line, params) {
+  const m = String(line || '').match(/^([A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ\s'’-]{1,30}?)\s*[:—–]\s*(.+)$/);
+  if (!m) return false;
+  const key = normalizeText(m[1]).replace(/\s+/g, ' ').trim();
+  const val = m[2].trim();
+  if (!val) return false;
+
+  const mapUniverse = v => {
+    const n = normalizeText(v);
+    if (n.includes('executif') || n.includes('sobre') || n.includes('champagne') || n.includes('noir')) return 'executif';
+    if (n.includes('minimal')) return 'minimaliste';
+    if (n.includes('magazine') || n.includes('terracotta')) return 'magazine';
+    if (n.includes('cinema') || n.includes('nuit') || n.includes('sombre')) return 'cinematique';
+    if (n.includes('humain') || n.includes('chaleureux') || n.includes('sauge')) return 'humain';
+    if (n.includes('editorial')) return 'executif';
+    return null;
+  };
+  const mapTone = v => {
+    const n = normalizeText(v);
+    if (n.includes('direct')) return 'direct';
+    if (n.includes('chaleur')) return 'chaleureux';
+    if (n.includes('pedagog')) return 'pédagogique';
+    if (n.includes('sobre')) return 'sobre';
+    return null;
+  };
+  const mapObjective = v => {
+    const n = normalizeText(v);
+    if (n.includes('convainc')) return 'convaincre';
+    if (n.includes('vend')) return 'vendre';
+    if (n.includes('inspir')) return 'inspirer';
+    if (n.includes('expliqu')) return 'expliquer';
+    return null;
+  };
+
+  if (key === 'signature' || key === 'auteur') {
+    params.author = val;
+    return true;
+  }
+  if (key === 'public' || key === 'public cible' || key === 'audience' || key === 'cible') {
+    const found = AUDIENCES.find(a => normalizeText(val).includes(normalizeText(a.id)));
+    params.audience = found ? found.id : val;
+    return true;
+  }
+  if (key === 'format') {
+    params.format = /16\s*[:x\/]\s*9|paysage/i.test(val) ? '16:9' : '4:5';
+    return true;
+  }
+  if (key === 'ton' || key === 'tonalite') {
+    const t = mapTone(val);
+    if (t) params.tone = t;
+    return true;
+  }
+  if (key === 'direction artistique' || key === 'da' || key === 'univers' || key === 'univers graphique' || key === 'palette' || key === 'theme visuel') {
+    const u = mapUniverse(val);
+    if (u) params.universeId = u;
+    return true;
+  }
+  if (key === 'style' || key === 'style visuel') {
+    const u = mapUniverse(val);
+    if (u) params.universeId = u;
+    params.style = val;
+    return true;
+  }
+  if (key === 'pages' || key === 'nombre de pages') {
+    const num = val.match(/^(\d{1,2})\b/);
+    if (num) params.pageCount = Number(num[1]);
+    return true;
+  }
+  if (key === 'objectif' || key === 'but') {
+    const o = mapObjective(val);
+    if (o) params.objective = o;
+    return true;
+  }
+  if (key === 'sujet' || key === 'theme') {
+    params.theme = val;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Sépare les consignes (Signature, Auteur, Public, Format, Ton, Direction artistique, Style, Pages, Objectif)
  * du contenu réel (plan « Page N — ... » ou lignes de contenu) avant toute structuration.
  */
 export function parseBrief(rawText) {
@@ -216,6 +300,7 @@ export function parseBrief(rawText) {
     pageCount: null,
     audience: null,
     universeId: null,
+    style: null,
     format: null,
     tone: null,
     objective: null,
@@ -226,37 +311,8 @@ export function parseBrief(rawText) {
   const pages = [];
   let currentPage = null;
 
-  const mapUniverse = val => {
-    const n = normalizeText(val);
-    if (n.includes('executif') || n.includes('sobre') || n.includes('champagne') || n.includes('noir')) return 'executif';
-    if (n.includes('minimal')) return 'minimaliste';
-    if (n.includes('magazine') || n.includes('terracotta')) return 'magazine';
-    if (n.includes('cinema') || n.includes('nuit') || n.includes('sombre')) return 'cinematique';
-    if (n.includes('humain') || n.includes('chaleureux') || n.includes('sauge')) return 'humain';
-    if (n.includes('editorial')) return 'executif';
-    return null;
-  };
-
-  const mapTone = val => {
-    const n = normalizeText(val);
-    if (n.includes('direct')) return 'direct';
-    if (n.includes('chaleur')) return 'chaleureux';
-    if (n.includes('pedagog')) return 'pédagogique';
-    if (n.includes('sobre')) return 'sobre';
-    return null;
-  };
-
-  const mapObjective = val => {
-    const n = normalizeText(val);
-    if (n.includes('convainc')) return 'convaincre';
-    if (n.includes('vend')) return 'vendre';
-    if (n.includes('inspir')) return 'inspirer';
-    if (n.includes('expliqu')) return 'expliquer';
-    return null;
-  };
-
   for (const line of lines) {
-    // Page N — Titre / Slide N : Titre
+    // 1. Plan explicite : Page N — Titre / Slide N : Titre
     const pageMatch = line.match(/^(?:page|slide|diapo|vue)\s*(\d{1,2})\s*(?:[—–:\-\.]\s*(.*))?$/i);
     if (pageMatch) {
       currentPage = {
@@ -268,7 +324,12 @@ export function parseBrief(rawText) {
       continue;
     }
 
-    // Consignes globales (uniquement hors bloc Page N, ou en tête de brief)
+    // 2. Règle générale « Mot-clé : valeur » — interceptée partout (en tête, au milieu ou après Page N)
+    if (tryParseDirective(line, params)) {
+      continue;
+    }
+
+    // 3. Phrase de commande globale en tête de brief (ex: « Crée un carrousel LinkedIn de 8 pages... »)
     if (!currentPage) {
       const cmdMatch = line.match(/^(?:cr[eé]e[rz]?|fais|g[eé]n[eè]re[rz]?|r[eé]dige[rz]?|pr[eé]pare[rz]?|construis)\b/i);
       if (cmdMatch) {
@@ -281,84 +342,12 @@ export function parseBrief(rawText) {
         continue;
       }
 
-      const audM = line.match(/^(?:public(?:\s+cible)?|audience|cible)\s*[:—–-]\s*(.+)$/i);
-      if (audM) {
-        const rawAud = audM[1].trim();
-        const found = AUDIENCES.find(a => normalizeText(rawAud).includes(normalizeText(a.id)));
-        params.audience = found ? found.id : rawAud;
-        continue;
-      }
-
-      const daM = line.match(/^(?:direction\s+artistique|da|univers(?:\s+graphique)?|style(?:\s+visuel)?|palette|th[eè]me\s+visuel)\s*[:—–-]\s*(.+)$/i);
-      if (daM) {
-        const u = mapUniverse(daM[1]);
-        if (u) params.universeId = u;
-        continue;
-      }
-
-      const fmtM = line.match(/^format\s*[:—–-]\s*(.+)$/i);
-      if (fmtM) {
-        params.format = /16\s*[:x\/]\s*9|paysage/i.test(fmtM[1]) ? '16:9' : '4:5';
-        continue;
-      }
-
-      const toneM = line.match(/^(?:ton|tonalit[eé])\s*[:—–-]\s*(.+)$/i);
-      if (toneM) {
-        const t = mapTone(toneM[1]);
-        if (t) params.tone = t;
-        continue;
-      }
-
-      const objM = line.match(/^(?:objectif|but)\s*[:—–-]\s*(.+)$/i);
-      if (objM) {
-        const o = mapObjective(objM[1]);
-        if (o) params.objective = o;
-        continue;
-      }
-
-      const authM = line.match(/^(?:auteur|signature)\s*[:—–-]\s*(.+)$/i);
-      if (authM) {
-        params.author = authM[1].trim();
-        continue;
-      }
-
-      const cntM = line.match(/^(?:nombre\s+de\s+pages?|pages?)\s*[:—–-]\s*(\d{1,2})\b/i);
-      if (cntM) {
-        params.pageCount = Number(cntM[1]);
-        continue;
-      }
-
-      const subjM = line.match(/^(?:sujet|th[eè]me|titre)\s*[:—–-]\s*(.+)$/i);
-      if (subjM) {
-        params.theme = subjM[1].trim();
-        continue;
-      }
-
       if (/^(?:plan(?:\s+d[eé]taill[eé])?|contenu|consignes?|structure)\s*[:—–-]?$/i.test(line)) {
         continue;
       }
 
       contentLines.push(line);
     } else {
-      // Stop collecting into currentPage if a trailing global instruction appears after the outline
-      if (/^(?:public(?:\s+cible)?|direction\s+artistique|format|ton|tonalit[eé]|objectif|auteur|palette)\s*[:—–-]\s*/i.test(line)) {
-        const audM = line.match(/^(?:public(?:\s+cible)?|audience|cible)\s*[:—–-]\s*(.+)$/i);
-        if (audM) {
-          const found = AUDIENCES.find(a => normalizeText(audM[1]).includes(normalizeText(a.id)));
-          params.audience = found ? found.id : audM[1].trim();
-          continue;
-        }
-        const daM = line.match(/^(?:direction\s+artistique|palette)\s*[:—–-]\s*(.+)$/i);
-        if (daM) { const u = mapUniverse(daM[1]); if (u) params.universeId = u; continue; }
-        const fmtM = line.match(/^format\s*[:—–-]\s*(.+)$/i);
-        if (fmtM) { params.format = /16\s*[:x\/]\s*9|paysage/i.test(fmtM[1]) ? '16:9' : '4:5'; continue; }
-        const toneM = line.match(/^(?:ton|tonalit[eé])\s*[:—–-]\s*(.+)$/i);
-        if (toneM) { const t = mapTone(toneM[1]); if (t) params.tone = t; continue; }
-        const objM = line.match(/^objectif\s*[:—–-]\s*(.+)$/i);
-        if (objM) { const o = mapObjective(objM[1]); if (o) params.objective = o; continue; }
-        const authM = line.match(/^auteur\s*[:—–-]\s*(.+)$/i);
-        if (authM) { params.author = authM[1].trim(); continue; }
-      }
       currentPage.details.push(line);
     }
   }
