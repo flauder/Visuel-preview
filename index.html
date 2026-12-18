@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#FAF7F2">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://generativelanguage.googleapis.com https://image.pollinations.ai https://api.openverse.org https://commons.wikimedia.org https://upload.wikimedia.org; img-src 'self' data: blob: https:; font-src 'self'; worker-src 'self'; form-action 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'self'">
+<title>Studio Exécutif — Création &amp; Voix (Mobile &amp; PC)</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/favicon-32.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="app/styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <a class="brand" href="./">Studio<span>.</span> <small>Voix &amp; DA</small></a>
+  <nav class="desktop-tabs" aria-label="Navigation principale">
+    <button type="button" class="tab-btn active" data-step="1">1. Brief Vocal</button>
+    <button type="button" class="tab-btn" data-step="2" disabled>2. Storyboard</button>
+    <button type="button" class="tab-btn" data-step="3" disabled>3. Studio</button>
+    <button type="button" class="tab-btn" data-step="4" disabled>4. Coach Oral</button>
+  </nav>
+  <div class="top-actions">
+    <button type="button" class="chip-btn hidden" id="btn-install">⬇ Installer</button>
+    <button type="button" class="chip-btn" id="btn-voice-out" aria-pressed="true">🔊 Voix DA</button>
+    <button type="button" class="chip-btn" id="btn-key"><span class="dot" id="key-dot"></span><span id="key-label">Clé Gemini</span></button>
+  </div>
+</header>
+
+<main class="wrap">
+  <!-- ==================== 1. BRIEF VOCAL & CONVERSATION DA ==================== -->
+  <section id="stage-1" class="narrow">
+    <div class="hero">
+      <p class="eyebrow">PWA Mobile &amp; PC · 100 % Gratuit</p>
+      <h1>Parlez votre idée.<br>Votre DA crée le support.</h1>
+      <p>Dictez votre sujet, dialoguez avec votre Directeur Artistique IA, générez un carrousel LinkedIn ou une présentation 16:9, puis répétez avec le Coach oral.</p>
+    </div>
+
+    <div class="card">
+      <div class="voice-hero">
+        <div class="voice-hero-left">
+          <button type="button" class="mic-orb" id="btn-mic-brief" aria-pressed="false" aria-label="Dicter votre brief">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6"/></svg>
+          </button>
+          <div class="voice-meta">
+            <strong id="mic-brief-title">Dicter votre brief à la voix</strong>
+            <span id="mic-brief-sub">Gratuit · 100 % navigateur (Mobile &amp; PC)</span>
+          </div>
+        </div>
+      </div>
+
+      <label class="field-label" for="idea-input">Votre sujet ou vos idées</label>
+      <textarea id="idea-input" class="idea" placeholder="Ex. Expliquer comment un agent IA fait gagner 30 min par jour sur les e-mails à des dirigeants de PME, tout en gardant la validation humaine."></textarea>
+
+      <div class="opts-grid">
+        <div>
+          <p class="field-label">Format</p>
+          <div class="pill-row" id="pills-format">
+            <button type="button" class="pill" data-val="4:5" aria-pressed="true">LinkedIn 4:5</button>
+            <button type="button" class="pill" data-val="16:9" aria-pressed="false">Présentation 16:9</button>
+          </div>
+        </div>
+        <div>
+          <label class="field-label" for="pages-select">Nombre de pages</label>
+          <select id="pages-select" class="txt">
+            <option value="auto" selected>Auto (le DA choisit)</option>
+            <option value="1">1 page (Visuel unique / Infographie)</option>
+            <option value="3">3 pages</option>
+            <option value="4">4 pages</option>
+            <option value="5">5 pages</option>
+            <option value="6">6 pages</option>
+            <option value="7">7 pages</option>
+            <option value="8">8 pages</option>
+            <option value="9">9 pages</option>
+            <option value="10">10 pages</option>
+            <option value="12">12 pages</option>
+            <option value="15">15 pages</option>
+          </select>
+        </div>
+        <div>
+          <p class="field-label">Public (facultatif)</p>
+          <div class="pill-row" id="pills-audience">
+            <button type="button" class="pill" data-val="Dirigeants" aria-pressed="true">Dirigeants</button>
+            <button type="button" class="pill" data-val="Professionnels" aria-pressed="false">Professionnels</button>
+            <button type="button" class="pill" data-val="Artisans" aria-pressed="false">Artisans</button>
+            <button type="button" class="pill" data-val="Clients" aria-pressed="false">Clients</button>
+            <button type="button" class="pill" data-val="Équipes internes" aria-pressed="false">Équipes internes</button>
+            <button type="button" class="pill" data-val="Étudiants" aria-pressed="false">Étudiants</button>
+            <button type="button" class="pill" data-val="Collégiens" aria-pressed="false">Collégiens</button>
+            <button type="button" class="pill" data-val="Grand public" aria-pressed="false">Grand public</button>
+            <button type="button" class="pill" data-val="Personnalisée" aria-pressed="false">Personnalisée</button>
+          </div>
+          <input id="audience-custom" class="txt mt-10 hidden" type="text" maxlength="80" placeholder="Précisez votre public (ex. pharmaciens, parents…)">
+        </div>
+        <div>
+          <p class="field-label">Objectif &amp; ton (1 clic, facultatif)</p>
+          <div class="pill-row" id="pills-objective">
+            <button type="button" class="pill" data-val="expliquer" aria-pressed="true">Expliquer</button>
+            <button type="button" class="pill" data-val="convaincre" aria-pressed="false">Convaincre</button>
+            <button type="button" class="pill" data-val="vendre" aria-pressed="false">Vendre</button>
+            <button type="button" class="pill" data-val="inspirer" aria-pressed="false">Inspirer</button>
+          </div>
+          <div class="pill-row mt-4" id="pills-tone">
+            <button type="button" class="pill" data-val="sobre" aria-pressed="true">Sobre</button>
+            <button type="button" class="pill" data-val="direct" aria-pressed="false">Direct</button>
+            <button type="button" class="pill" data-val="chaleureux" aria-pressed="false">Chaleureux</button>
+            <button type="button" class="pill" data-val="pédagogique" aria-pressed="false">Pédagogique</button>
+          </div>
+        </div>
+        <div>
+          <p class="field-label">Style des images</p>
+          <div class="pill-row" id="pills-style">
+            <button type="button" class="pill" data-val="photoreal" aria-pressed="true">Photos ultra-réalistes</button>
+            <button type="button" class="pill" data-val="3d" aria-pressed="false">Objets 3D</button>
+            <button type="button" class="pill" data-val="people" aria-pressed="false">Personnes</button>
+            <button type="button" class="pill" data-val="mixed" aria-pressed="false">Mix éditorial</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="mt-16">
+        <label class="field-label" for="author-input">Votre signature</label>
+        <input id="author-input" class="txt" type="text" maxlength="80" value="" placeholder="Votre nom ou marque">
+      </div>
+
+      <div class="btn-row">
+        <button type="button" class="btn btn-blue btn-grow" id="btn-analyze">Analyser avec mon DA →</button>
+        <button type="button" class="btn btn-ghost" id="btn-demo">Exemple « Agent IA »</button>
+      </div>
+      <div id="stage1-status" class="status-banner hidden mt-14" role="status" aria-live="polite"></div>
+    </div>
+
+    <!-- Conversation vocale & écrite avec le DA -->
+    <div id="da-box" class="da-box hidden">
+      <div class="da-head">
+        <span class="da-badge">✦ Avis de votre Directeur Artistique</span>
+        <span id="da-count" class="meta-count"></span>
+      </div>
+      <div class="da-body">
+        <p id="da-summary" class="p-lead"></p>
+        <div>
+          <p class="field-label mb-8">Voici ce qui peut renforcer votre support :</p>
+          <ul id="da-tips" class="da-tips"></ul>
+        </div>
+        <div class="da-reply">
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-mic-refine">🎙 Parler au DA</button>
+          <input id="da-refine-input" class="txt" type="text" placeholder="Répondez au DA (ex. Ajoute 30 min gagnées par jour, ton plus direct…)">
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-refine">Affiner</button>
+        </div>
+        <div class="btn-row mt-4">
+          <button type="button" class="btn btn-primary btn-grow" id="btn-go-storyboard">Ajuster le storyboard →</button>
+          <button type="button" class="btn btn-blue" id="btn-direct-generate">Générer les images ✨</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 2. STORYBOARD ==================== -->
+  <section id="stage-2" class="hidden">
+    <div class="sb-header">
+      <div>
+        <p class="eyebrow">Étape 2 · Validation</p>
+        <h2 class="h2-section">Votre storyboard slide par slide</h2>
+      </div>
+      <div class="row-wrap">
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-add-slide">+ Ajouter une page</button>
+        <button type="button" class="btn btn-blue" id="btn-generate-all">Générer les images &amp; ouvrir le Studio ✨</button>
+      </div>
+    </div>
+    <div id="sb-list" class="sb-list"></div>
+  </section>
+
+  <!-- ==================== 3. STUDIO VISUEL ==================== -->
+  <section id="stage-3" class="hidden">
+    <div id="gen-progress-card" class="card hidden mb-18">
+      <div class="row-between">
+        <strong id="gen-progress-text" class="progress-title">Génération des visuels avec Gemini…</strong>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-stop-gen">Arrêter</button>
+      </div>
+      <div class="progress-bar"><div class="progress-fill" id="gen-progress-fill"></div></div>
+    </div>
+
+    <div class="studio-grid">
+      <div class="preview-col">
+        <div class="canvas-frame" id="studio-frame">
+          <canvas id="slide-canvas" width="1080" height="1350"></canvas>
+        </div>
+        <div class="slide-nav">
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-prev">← Précédent</button>
+          <strong id="slide-counter" class="counter-txt">1 / 6</strong>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-next">Suivant →</button>
+        </div>
+        <p id="slide-why" class="why-box"></p>
+        <div class="concept-wrap">
+          <p class="field-label mb-8">Trois propositions pour cette slide (1 clic)</p>
+          <div class="concept-row" id="concept-cards"></div>
+        </div>
+        <div class="thumbs" id="thumbs"></div>
+        <p class="kbd-hint">Raccourcis PC : flèches ← / → pour naviguer · Glisser sur le visuel pour recadrer.</p>
+      </div>
+
+      <div class="inspector">
+        <div class="card">
+          <div class="row-wrap mb-12">
+            <button type="button" class="btn btn-blue btn-grow" id="btn-export-pdf">⬇ Exporter PDF</button>
+            <button type="button" class="btn btn-primary" id="btn-export-pptx">PPTX</button>
+            <button type="button" class="btn btn-ghost" id="btn-export-png">PNG</button>
+          </div>
+          <div class="row-wrap">
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-regen-all">↻ Générer images manquantes</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-save-json">Sauver .json</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-load-json">Ouvrir .json</button>
+          </div>
+          <span id="save-indicator" class="save-hint"></span>
+          <div id="stage3-status" class="status-banner hidden mt-12" role="status" aria-live="polite"></div>
+        </div>
+
+        <div class="card stack-12">
+          <div>
+            <p class="field-label">Univers graphique (1 clic)</p>
+            <div class="universe-grid" id="universe-cards">
+              <button type="button" class="ver-card" data-universe="executif" aria-pressed="true">
+                <span class="ver-swatch sw-executif"></span>
+                <strong>Exécutif sobre</strong>
+                <small>Noir chaud &amp; champagne</small>
+              </button>
+              <button type="button" class="ver-card" data-universe="minimaliste" aria-pressed="false">
+                <span class="ver-swatch sw-pure"></span>
+                <strong>Minimaliste</strong>
+                <small>Blanc &amp; espaces</small>
+              </button>
+              <button type="button" class="ver-card" data-universe="magazine" aria-pressed="false">
+                <span class="ver-swatch sw-terracotta"></span>
+                <strong>Magazine</strong>
+                <small>Photo &amp; typo forte</small>
+              </button>
+              <button type="button" class="ver-card" data-universe="cinematique" aria-pressed="false">
+                <span class="ver-swatch sw-night"></span>
+                <strong>Cinématique</strong>
+                <small>Immersif &amp; sombre</small>
+              </button>
+              <button type="button" class="ver-card" data-universe="humain" aria-pressed="false">
+                <span class="ver-swatch sw-sage"></span>
+                <strong>Humain</strong>
+                <small>Chaleureux &amp; réel</small>
+              </button>
+            </div>
+          </div>
+
+          <details class="adv-box" id="expert-design">
+            <summary>⚙ Mode expert (palettes, styles, polices, textures…)</summary>
+            <div class="stack-12 mt-12">
+              <div>
+                <p class="field-label">Palette de couleurs</p>
+                <div class="theme-row" id="theme-pills">
+                  <button type="button" class="theme-btn" data-theme="executif" aria-pressed="true"><span class="theme-dot sw-executif"></span>Exécutif sobre</button>
+                  <button type="button" class="theme-btn" data-theme="ivory" aria-pressed="false"><span class="theme-dot sw-ivory"></span>Ivoire</button>
+                  <button type="button" class="theme-btn" data-theme="pure" aria-pressed="false"><span class="theme-dot sw-pure"></span>Blanc</button>
+                  <button type="button" class="theme-btn" data-theme="night" aria-pressed="false"><span class="theme-dot sw-night"></span>Nuit</button>
+                  <button type="button" class="theme-btn" data-theme="gold" aria-pressed="false"><span class="theme-dot sw-gold"></span>Or &amp; Carbone</button>
+                  <button type="button" class="theme-btn" data-theme="terracotta" aria-pressed="false"><span class="theme-dot sw-terracotta"></span>Terracotta</button>
+                  <button type="button" class="theme-btn" data-theme="forest" aria-pressed="false"><span class="theme-dot sw-forest"></span>Vert</button>
+                  <button type="button" class="theme-btn" data-theme="bordeaux" aria-pressed="false"><span class="theme-dot sw-bordeaux"></span>Bordeaux</button>
+                  <button type="button" class="theme-btn" data-theme="ocean" aria-pressed="false"><span class="theme-dot sw-ocean"></span>Océan</button>
+                  <button type="button" class="theme-btn" data-theme="lavender" aria-pressed="false"><span class="theme-dot sw-lavender"></span>Lavande</button>
+                  <button type="button" class="theme-btn" data-theme="sage" aria-pressed="false"><span class="theme-dot sw-sage"></span>Sauge</button>
+                </div>
+              </div>
+              <div>
+                <p class="field-label">Habillage graphique (Mode expert)</p>
+                <div class="shape-pills" id="vstyle-pills">
+                  <button type="button" class="shape-pill" data-vstyle="editorial" aria-pressed="true">Éditorial</button>
+                  <button type="button" class="shape-pill" data-vstyle="magazine" aria-pressed="false">Magazine</button>
+                  <button type="button" class="shape-pill" data-vstyle="neon" aria-pressed="false">Tech / Halo</button>
+                  <button type="button" class="shape-pill" data-vstyle="bauhaus" aria-pressed="false">Géométrique</button>
+                  <button type="button" class="shape-pill" data-vstyle="glass" aria-pressed="false">Organique</button>
+                  <button type="button" class="shape-pill" data-vstyle="luxe" aria-pressed="false">Minimal Luxe</button>
+                </div>
+              </div>
+              <div class="opts-grid mt-0">
+                <div>
+                  <p class="field-label">Typographie</p>
+                  <div class="shape-pills" id="font-pills">
+                    <button type="button" class="shape-pill" data-font="serif-exec" aria-pressed="true">Sérif Exécutif</button>
+                    <button type="button" class="shape-pill" data-font="modern" aria-pressed="false">Moderne</button>
+                    <button type="button" class="shape-pill" data-font="editorial" aria-pressed="false">Éditorial</button>
+                    <button type="button" class="shape-pill" data-font="tech" aria-pressed="false">Tech Mono</button>
+                    <button type="button" class="shape-pill" data-font="impact" aria-pressed="false">Impact</button>
+                  </div>
+                </div>
+                <div>
+                  <p class="field-label">Texture de fond</p>
+                  <div class="shape-pills" id="texture-pills">
+                    <button type="button" class="shape-pill" data-texture="solid" aria-pressed="true">Uni</button>
+                    <button type="button" class="shape-pill" data-texture="gradient" aria-pressed="false">Dégradé</button>
+                    <button type="button" class="shape-pill" data-texture="dots" aria-pressed="false">Points</button>
+                    <button type="button" class="shape-pill" data-texture="grid" aria-pressed="false">Grille</button>
+                    <button type="button" class="shape-pill" data-texture="halo" aria-pressed="false">Halo</button>
+                  </div>
+                </div>
+              </div>
+              <div class="opts-grid mt-0">
+                <div>
+                  <p class="field-label">Coins des cartes</p>
+                  <div class="shape-pills" id="corner-pills">
+                    <button type="button" class="shape-pill" data-corner="sharp" aria-pressed="true">Carré</button>
+                    <button type="button" class="shape-pill" data-corner="balanced" aria-pressed="false">Équilibré</button>
+                    <button type="button" class="shape-pill" data-corner="round" aria-pressed="false">Arrondi</button>
+                  </div>
+                </div>
+                <div>
+                  <p class="field-label">Alignement titre</p>
+                  <div class="shape-pills" id="align-pills">
+                    <button type="button" class="shape-pill" data-align="left" aria-pressed="true">Gauche</button>
+                    <button type="button" class="shape-pill" data-align="center" aria-pressed="false">Centré</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <div class="card">
+          <div class="row-between mb-12">
+            <strong class="card-title">Modifier cette slide</strong>
+            <span id="active-kind-badge" class="sb-num"></span>
+          </div>
+          <div class="stack-12">
+            <div id="missing-box" class="missing-box">
+              <p class="field-label mb-8" id="missing-title">💡 Ajouter un élément manquant sur cette slide</p>
+              <div class="shape-pills" id="missing-actions"></div>
+            </div>
+
+            <details class="adv-box" id="expert-shapes">
+              <summary>⚙ Mode expert · Choisir la famille / forme (16 formes)</summary>
+              <div class="shape-pills mt-10" id="shape-pills">
+                <button type="button" class="shape-pill" data-kind="cover" aria-pressed="false">Couverture</button>
+                <button type="button" class="shape-pill" data-kind="photo" aria-pressed="false">Photo pleine</button>
+                <button type="button" class="shape-pill" data-kind="photo-round" aria-pressed="false">Image &amp; texte</button>
+                <button type="button" class="shape-pill" data-kind="typo" aria-pressed="false">Typo monumentale</button>
+                <button type="button" class="shape-pill" data-kind="radar" aria-pressed="false">🕸 Radar</button>
+                <button type="button" class="shape-pill" data-kind="bar" aria-pressed="false">📊 Barres</button>
+                <button type="button" class="shape-pill" data-kind="line" aria-pressed="false">📈 Courbe</button>
+                <button type="button" class="shape-pill" data-kind="donut" aria-pressed="false">🍩 Anneau</button>
+                <button type="button" class="shape-pill" data-kind="split" aria-pressed="false">Avant / Après</button>
+                <button type="button" class="shape-pill" data-kind="metrics" aria-pressed="false">Chiffres clés</button>
+                <button type="button" class="shape-pill" data-kind="cycle" aria-pressed="false">Cycle</button>
+                <button type="button" class="shape-pill" data-kind="timeline" aria-pressed="false">Frise 1→4</button>
+                <button type="button" class="shape-pill" data-kind="pillars" aria-pressed="false">4 Piliers</button>
+                <button type="button" class="shape-pill" data-kind="quote" aria-pressed="false">Citation</button>
+                <button type="button" class="shape-pill" data-kind="infographic" aria-pressed="false">Infographie</button>
+                <button type="button" class="shape-pill" data-kind="closing" aria-pressed="false">Clôture</button>
+              </div>
+            </details>
+
+            <div class="ov-box">
+              <label class="field-label" for="ov-query">Décrivez l’image que vous souhaitez pour cette slide</label>
+              <div class="ov-search">
+                <input id="ov-query" class="txt" type="text" placeholder="Ex : Une équipe de 4 agents IA robots dans un bureau moderne…">
+                <button type="button" class="btn btn-blue btn-sm" id="btn-free-ai">✨ Créer mon image IA</button>
+              </div>
+              <div class="shape-pills mt-4" id="preset-pills">
+                <button type="button" class="shape-pill" data-preset="photo" aria-pressed="true">Photo 35mm</button>
+                <button type="button" class="shape-pill" data-preset="3d" aria-pressed="false">3D Studio</button>
+                <button type="button" class="shape-pill" data-preset="illustration" aria-pressed="false">Illustration DA</button>
+                <button type="button" class="shape-pill" data-preset="portrait" aria-pressed="false">Humain / Équipe</button>
+                <button type="button" class="shape-pill" data-preset="flatlay" aria-pressed="false">Bureau / Objets</button>
+                <button type="button" class="shape-pill" data-preset="abstract" aria-pressed="false">Abstrait Luxe</button>
+              </div>
+              <div class="btn-row mt-10">
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-ov-search">🔍 Photos réelles</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-free-4">🖼 Photos auto</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-regen-one">✨ Gemini</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-upload-one">📷 Importer</button>
+              </div>
+              <p id="ov-msg" class="ov-msg hidden mt-10"></p>
+              <div id="ov-grid" class="ov-grid hidden mt-10"></div>
+            </div>
+
+            <div id="chart-data-wrap" class="hidden">
+              <label class="field-label" for="edit-chart">Données du graphique / radar (Libellé : Valeur ou Val1 | Val2)</label>
+              <textarea id="edit-chart" class="txt" rows="4" placeholder="Vitesse : 92 | 45&#10;Qualité : 88 | 62&#10;Coût : 82 | 48&#10;Autonomie : 90 | 35&#10;Contrôle : 95 | 72"></textarea>
+            </div>
+
+            <div id="list-data-wrap" class="hidden">
+              <label class="field-label" for="edit-list">Éléments (1 par ligne : Titre | Explication)</label>
+              <textarea id="edit-list" class="txt" rows="4" placeholder="Étape 1 | Clarifier l’objectif&#10;Étape 2 | Structurer les preuves&#10;Étape 3 | Déployer simplement&#10;Étape 4 | Mesurer l’impact"></textarea>
+            </div>
+
+            <div id="quote-data-wrap" class="hidden">
+              <label class="field-label" for="edit-quote">Citation mise en avant</label>
+              <textarea id="edit-quote" class="txt" rows="2" placeholder="Votre phrase clé ou citation…"></textarea>
+            </div>
+
+            <div>
+              <label class="field-label" for="edit-title">Titre (2 lignes max)</label>
+              <textarea id="edit-title" class="txt" rows="2"></textarea>
+            </div>
+            <div>
+              <label class="field-label" for="edit-caption">Conclusion du bas</label>
+              <textarea id="edit-caption" class="txt" rows="2"></textarea>
+            </div>
+            <div class="opts-grid mt-0">
+              <div>
+                <label class="field-label" for="edit-left">Chiffre / Colonne 1</label>
+                <input id="edit-left" class="txt" type="text" placeholder="45 min | Sans agent">
+              </div>
+              <div>
+                <label class="field-label" for="edit-right">Chiffre / Colonne 2</label>
+                <input id="edit-right" class="txt" type="text" placeholder="15 min | Avec agent">
+              </div>
+            </div>
+
+            <details class="adv-box">
+              <summary>🎨 Prompt IA enregistré pour cette slide (optionnel)</summary>
+              <div class="stack-12 mt-10">
+                <textarea id="edit-prompt" class="txt" rows="2" placeholder="Décrivez l’image souhaitée pour l’IA…"></textarea>
+              </div>
+            </details>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 4. COACH DE PRÉSENTATION VOCAL ==================== -->
+  <section id="stage-4" class="hidden">
+    <div class="coach-grid">
+      <div class="preview-col">
+        <div class="canvas-frame" id="coach-frame">
+          <canvas id="coach-canvas" width="1080" height="1350"></canvas>
+        </div>
+        <div class="slide-nav">
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-coach-prev">← Précédent</button>
+          <strong id="coach-counter" class="counter-txt">Slide 1 / 6</strong>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-coach-next">Suivant →</button>
+        </div>
+      </div>
+
+      <div class="card stack-16">
+        <div>
+          <p class="eyebrow">Coach de présentation · 100 % gratuit</p>
+          <h2 class="h2-coach">Répétez à voix haute</h2>
+          <p class="p-muted">Chronomètre, débit mots/min, détection des tics de langage (« euh », « du coup ») et commande vocale « slide suivante ».</p>
+        </div>
+
+        <button type="button" class="btn btn-blue" id="btn-coach-rec">🎙 Démarrer la répétition vocale</button>
+        <div id="coach-status" class="status-banner hidden" role="status" aria-live="polite"></div>
+
+        <div class="kpi-strip">
+          <div class="kpi-box"><strong id="kpi-time">0 s</strong><span>Durée</span></div>
+          <div class="kpi-box" id="kpi-box-wpm"><strong id="kpi-wpm">—</strong><span>Mots / min</span></div>
+          <div class="kpi-box" id="kpi-box-fillers"><strong id="kpi-fillers">0</strong><span>Tics</span></div>
+          <div class="kpi-box" id="kpi-box-score"><strong id="kpi-score">—</strong><span>Score</span></div>
+        </div>
+
+        <div>
+          <p class="field-label">Ce que vous venez de dire</p>
+          <div class="transcript-box" id="coach-transcript">Appuyez sur « Démarrer la répétition vocale » et présentez cette page.</div>
+        </div>
+
+        <div>
+          <p class="field-label">Retour du Coach</p>
+          <ul id="coach-tips" class="da-tips"></ul>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- Navigation mobile en bas -->
+<nav class="mobile-nav" aria-label="Navigation mobile">
+  <button type="button" class="active" data-step="1"><span>🎙</span><span>Brief</span></button>
+  <button type="button" data-step="2" disabled><span>▦</span><span>Plan</span></button>
+  <button type="button" data-step="3" disabled><span>✦</span><span>Studio</span></button>
+  <button type="button" data-step="4" disabled><span>⏱</span><span>Coach</span></button>
+</nav>
+
+<!-- Modal Clé Gemini -->
+<dialog id="key-dialog">
+  <form method="dialog" class="modal-body">
+    <h2>Clé API Google AI Studio (Gemini)</h2>
+    <p>Stockée <strong>uniquement dans ce navigateur</strong> et envoyée par en-tête sécurisé <code>x-goog-api-key</code> (jamais dans l'URL ni dans les exports). Créez une clé gratuite sur <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="link-blue">aistudio.google.com/apikey</a>.</p>
+    <div>
+      <label class="field-label" for="gemini-key-input">Clé API Gemini</label>
+      <input id="gemini-key-input" class="txt" type="password" autocomplete="off" placeholder="AIza…">
+    </div>
+    <div class="row-end">
+      <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-key">Effacer</button>
+      <button type="submit" value="save" class="btn btn-blue btn-sm">Enregistrer</button>
+    </div>
+  </form>
+</dialog>
+
+<input type="file" id="file-photo" accept="image/png,image/jpeg,image/webp" class="hidden">
+<input type="file" id="file-json" accept="application/json,.json" class="hidden">
+
+<script type="module" src="app/main.js"></script>
+</body>
+</html>

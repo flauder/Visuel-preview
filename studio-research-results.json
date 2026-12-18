@@ -1,0 +1,223 @@
+{
+  "created": "2026-12-18T09:56:23.391Z",
+  "results": [
+    {
+      "name": "labsiqbal/hermes-design-plugin",
+      "url": "https://github.com/labsiqbal/hermes-design-plugin",
+      "license": "MIT",
+      "description": "Open-source AI-assisted Design plugin for Hermes Desktop with editable artboards, generated images, social graphics, and UI prototyping.",
+      "updated": "2026-08-14T15:06:58Z",
+      "stars": 11,
+      "query": "topic:design-editor language:JavaScript"
+    },
+    {
+      "name": "estherdev03/artboard",
+      "url": "https://github.com/estherdev03/artboard",
+      "license": "MIT",
+      "description": "A Canva-inspired design editor built with the MERN stack ",
+      "updated": "2026-10-18T10:29:36Z",
+      "stars": 1,
+      "query": "topic:design-editor language:JavaScript"
+    },
+    {
+      "name": "polotno-project/polotno-gelato-demo",
+      "url": "https://github.com/polotno-project/polotno-gelato-demo",
+      "license": "MIT",
+      "description": "Gelato API demo: an embedded Polotno design editor that sends print files to Gelato. Editor + Node backend, MIT (Polotno SDK needs an API key).",
+      "updated": "2026-11-05T07:41:53Z",
+      "stars": 0,
+      "query": "topic:design-editor language:JavaScript"
+    },
+    {
+      "name": "polotno-project/polotno-printful-demo",
+      "url": "https://github.com/polotno-project/polotno-printful-demo",
+      "license": "MIT",
+      "description": "Printful API demo: an embedded Polotno design editor that sends print files to Printful. Editor + Node backend, MIT (Polotno SDK needs an API key).",
+      "updated": "2026-11-05T07:42:02Z",
+      "stars": 0,
+      "query": "topic:design-editor language:JavaScript"
+    },
+    {
+      "name": "polotno-project/polotno-scalable-press-demo",
+      "url": "https://github.com/polotno-project/polotno-scalable-press-demo",
+      "license": "MIT",
+      "description": "Scalable Press API demo: an embedded Polotno design editor that sends print files to Scalable Press. Editor + Node backend, MIT (Polotno SDK needs an API key).",
+      "updated": "2026-11-05T07:42:11Z",
+      "stars": 0,
+      "query": "topic:design-editor language:JavaScript"
+    },
+    {
+      "name": "polotno-project/polotno-prodigi-demo",
+      "url": "https://github.com/polotno-project/polotno-prodigi-demo",
+      "license": "MIT",
+      "description": "Prodigi API demo: an embedded Polotno design editor that sends print files to Prodigi. Editor + Node backend, MIT (Polotno SDK needs an API key).",
+      "updated": "2026-11-05T07:42:06Z",
+      "stars": 0,
+      "query": "topic:design-editor language:JavaScript"
+    },
+    {
+      "name": "polotno-project/polotno-teemill-demo",
+      "url": "https://github.com/polotno-project/polotno-teemill-demo",
+      "license": "MIT",
+      "description": "Teemill API demo: an embedded Polotno design editor that sends print files to Teemill. Editor + Node backend, MIT (Polotno SDK needs an API key).",
+      "updated": "2026-11-05T07:42:17Z",
+      "stars": 0,
+      "query": "topic:design-editor language:JavaScript"
+    },
+    {
+      "name": "AbhishekBarali/SpeakoFlow",
+      "url": "https://github.com/AbhishekBarali/SpeakoFlow",
+      "license": "MIT",
+      "description": "Free, open-source offline voice dictation for Windows, macOS, and Linux. A Wispr Flow alternative with an AI assistant that can read your screen on request and answer questions.",
+      "updated": "2026-12-02T14:26:42Z",
+      "stars": 424,
+      "query": "topic:offline-speech-recognition"
+    },
+    {
+      "name": "primaprashant/awesome-voice-typing",
+      "url": "https://github.com/primaprashant/awesome-voice-typing",
+      "license": "MIT",
+      "description": "Curated list of open-source speech-to-text and voice typing tools for Linux, macOS, Windows, Android, and iOS. Offline, local, and cloud.",
+      "updated": "2026-12-18T00:17:30Z",
+      "stars": 228,
+      "query": "topic:offline-speech-recognition"
+    },
+    {
+      "name": "writingmate/aidictation",
+      "url": "https://github.com/writingmate/aidictation",
+      "license": "MIT",
+      "description": "Open-source speech-to-text and dictation app for macOS, Windows, iPhone, iPad, and Android, with offline recognition and optional cleanup.",
+      "updated": "2026-12-07T21:28:33Z",
+      "stars": 142,
+      "query": "topic:offline-speech-recognition"
+    },
+    {
+      "name": "ekhodzitsky/gigastt",
+      "url": "https://github.com/ekhodzitsky/gigastt",
+      "license": "MIT",
+      "description": "Local Rust speech-to-text server powered by GigaAM v4.",
+      "updated": "2026-12-16T00:06:09Z",
+      "stars": 94,
+      "query": "topic:offline-speech-recognition"
+    },
+    {
+      "name": "harry0703/FlashVoice",
+      "url": "https://github.com/harry0703/FlashVoice",
+      "license": "Apache-2.0",
+      "description": "本地优先的 macOS 与 Windows 语音输入工具，支持端侧 SenseVoice 识别、全局语音输入、文件转写及可选 AI 校对。Local-first voice dictation for macOS and Windows with on-device SenseVoice, typing into any app, file transcription, and optional AI proofreading.",
+      "updated": "2026-09-11T02:25:47Z",
+      "stars": 74,
+      "query": "topic:offline-speech-recognition"
+    },
+    {
+      "name": "kaisye/vietnote-asr",
+      "url": "https://github.com/kaisye/vietnote-asr",
+      "license": "Apache-2.0",
+      "description": "VietNote ASR – Nhận dạng giọng nói tiếng Việt pha tiếng Anh (Vietnamese speech recognition, speech-to-text), streaming trên CPU. Zipformer 78M, ITN, dấu câu, fine-tune.",
+      "updated": "2026-11-25T10:19:48Z",
+      "stars": 62,
+      "query": "topic:offline-speech-recognition"
+    },
+    {
+      "name": "GoogleChrome/lighthouse",
+      "url": "https://github.com/GoogleChrome/lighthouse",
+      "license": "Apache-2.0",
+      "description": "Automated auditing, performance metrics, and best practices for the web.",
+      "updated": "2026-12-18T01:07:08Z",
+      "stars": 31391,
+      "query": "topic:pwa language:JavaScript"
+    },
+    {
+      "name": "quasarframework/quasar",
+      "url": "https://github.com/quasarframework/quasar",
+      "license": "MIT",
+      "description": "Quasar Framework - Build high-performance VueJS user interfaces in record time",
+      "updated": "2026-12-12T13:20:43Z",
+      "stars": 27199,
+      "query": "topic:pwa language:JavaScript"
+    },
+    {
+      "name": "angus-c/just",
+      "url": "https://github.com/angus-c/just",
+      "license": "MIT",
+      "description": "A library of dependency-free JavaScript utilities that do just one thing.",
+      "updated": "2024-02-11T12:23:37Z",
+      "stars": 6184,
+      "query": "topic:pwa language:JavaScript"
+    },
+    {
+      "name": "revhappy/GPT4FreeCAD",
+      "url": "https://github.com/revhappy/GPT4FreeCAD",
+      "license": "MIT",
+      "description": "Generate parametric FreeCAD geometry from plain English — Gemini, OpenAI, Claude, Grok, OpenRouter, or a local model on your own machine. Validated structured output, editable feature tree.",
+      "updated": "2026-08-08T05:52:14Z",
+      "stars": 72,
+      "query": "topic:llm local structured outputs"
+    },
+    {
+      "name": "MD-Mushfiqur123/lychee",
+      "url": "https://github.com/MD-Mushfiqur123/lychee",
+      "license": "MIT",
+      "description": "Universal local LLM runtime. Drop-in Ollama replacement with HuggingFace integration, pipelines, structured output. Free & open source.",
+      "updated": "2026-06-17T08:44:29Z",
+      "stars": 47,
+      "query": "topic:llm local structured outputs"
+    },
+    {
+      "name": "EnragedAntelope/EA_LMStudio",
+      "url": "https://github.com/EnragedAntelope/EA_LMStudio",
+      "license": "MIT",
+      "description": "ComfyUI node for local LLMs and vision models via LM Studio: prompt enhancing, image captioning, reasoning extraction, structured JSON output and VRAM management.",
+      "updated": "2026-11-24T23:23:04Z",
+      "stars": 28,
+      "query": "topic:llm local structured outputs"
+    },
+    {
+      "name": "yanzai-4/Contrix",
+      "url": "https://github.com/yanzai-4/Contrix",
+      "license": "Apache-2.0",
+      "description": "Turn any LLM into a reliable local JSON API | Contract-first local LLM API builder for structured JSON outputs, model/prompt comparison, schema validation, repair/retry, model switching, and runtime testing.",
+      "updated": "2026-04-07T09:47:14Z",
+      "stars": 24,
+      "query": "topic:llm local structured outputs"
+    },
+    {
+      "name": "aprxi/talu",
+      "url": "https://github.com/aprxi/talu",
+      "license": "MIT",
+      "description": "Talu is a single-binary, local-first LLM runtime with a Zig core and multi-language bindings — CLI, Python API, HTTP server, plugin-extensible Web UI, structured output, quantization, embeddings, and unified local/remote model routing. ",
+      "updated": "2026-05-29T13:56:58Z",
+      "stars": 11,
+      "query": "topic:llm local structured outputs"
+    },
+    {
+      "name": "0rand/MediaLLMProxy",
+      "url": "https://github.com/0rand/MediaLLMProxy",
+      "license": "MIT",
+      "description": "OpenAI-compatible local media bridge and model-scoped reasoning/structured-output compatibility proxy.",
+      "updated": "2026-12-09T14:13:59Z",
+      "stars": 8,
+      "query": "topic:llm local structured outputs"
+    },
+    {
+      "name": "Anonyfox/chatoyant",
+      "url": "https://github.com/Anonyfox/chatoyant",
+      "license": "MIT",
+      "description": "OCaml-first LLM SDK with a zero-dependency npm package: OpenAI, Anthropic, xAI, Meta, OpenRouter and local models; typed chat, tools, structured outputs, streaming, cost tracking.",
+      "updated": "2026-12-17T19:04:07Z",
+      "stars": 7,
+      "query": "topic:llm local structured outputs"
+    },
+    {
+      "name": "ikohane/local-llm-tuner",
+      "url": "https://github.com/ikohane/local-llm-tuner",
+      "license": "MIT",
+      "description": "Agentic harness for iteratively improving a local LLM's structured-output quality, scored against a frontier-model gold standard.",
+      "updated": "2026-04-20T17:04:24Z",
+      "stars": 4,
+      "query": "topic:llm local structured outputs"
+    }
+  ],
+  "errors": [],
+  "notice": "Métadonnées uniquement. Vérifier licence, dépendances, sécurité et compatibilité avant intégration."
+}

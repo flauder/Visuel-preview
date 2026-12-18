@@ -1,0 +1,113 @@
+/* Studio Editorial — assets locaux uniquement ; zéro API externe. */
+const VERSION='studio-editorial-v5.9';
+const CORE=[
+ './',
+ './index.html',
+ './manifest.webmanifest',
+ './app/styles.css',
+ './app/main.js',
+ './app/voice.js',
+ './app/gemini.js',
+ './app/renderer.js',
+ './app/coach.js',
+ './app/exports.js',
+ './app/storage.js',
+ './app/engine/normalize.js',
+ './app/engine/lexicon.json',
+ './app/engine/semantic.js',
+ './app/engine/narrative.js',
+ './app/engine/metaphors.json',
+ './app/engine/creative.js',
+ './app/engine/layout.js',
+ './app/engine/visual.js',
+ './studio-guide.html',
+ './studio-guide.css',
+ './studio-aurora.css',
+ './studio-guide.js',
+ './studio-guide-bridge.js',
+ './studio.html',
+ './studio.css',
+ './studio.js',
+ './studio-voice.js',
+ './studio-cinema.js',
+ './studio-mobile.js',
+ './studio-quality.js','./studio-companion.js','./studio-companion.css',
+ './studio-mobile.css',
+ './studio-mobile.webmanifest',
+ './fonts/instrument-serif-latin-400-normal.woff2',
+ './fonts/inter-latin-400-normal.woff2','./fonts/inter-latin-500-normal.woff2','./fonts/inter-latin-600-normal.woff2','./fonts/inter-latin-700-normal.woff2','./fonts/inter-latin-800-normal.woff2',
+ './fonts/inter-latin-ext-400-normal.woff2','./fonts/inter-latin-ext-500-normal.woff2','./fonts/inter-latin-ext-600-normal.woff2','./fonts/inter-latin-ext-700-normal.woff2','./fonts/inter-latin-ext-800-normal.woff2',
+ './icons/apple-touch-icon.png','./icons/icon-512.png','./icons/icon-maskable-512.png',
+ './icons/favicon-32.png',
+ './icons/icon-192.png'
+];
+// Ressources secondaires : récupérées et mises en cache à la première utilisation.
+// Leur absence ne peut plus empêcher l'installation du parcours guidé.
+const OPTIONAL=[
+ './vendor/jspdf.umd.min.js','./vendor/pptxgen.bundle.js'
+];
+self.addEventListener('install',event=>{
+ event.waitUntil(caches.open(VERSION).then(async cache=>{await cache.addAll(CORE);await Promise.allSettled(OPTIONAL.map(url=>cache.add(url)))}).then(()=>self.skipWaiting()));
+});
+self.addEventListener('activate',event=>{
+ event.waitUntil((async()=>{
+  await caches.keys().then(keys=>Promise.all(keys.filter(k=>(k.startsWith('studio-executif-')||k.startsWith('studio-aurora-')||k.startsWith('studio-editorial-'))&&k!==VERSION).map(k=>caches.delete(k))));
+  await self.clients.claim();
+  // Bibliothèques d'export chargées uniquement à la demande, depuis la même origine.
+ })());
+});
+async function fallbackFromCache(cache,request,cached){
+ if(cached)return cached;
+ if(request.mode==='navigate'){
+  const shell=await cache.match('./index.html',{ignoreSearch:true});
+  if(shell)return shell;
+ }
+ return Response.error();
+}
+async function onlineFirst(request){
+ const cache=await caches.open(VERSION);
+ const cached=await cache.match(request,{ignoreSearch:true});
+ if(cached){
+  const ctrl=new AbortController();
+  const timer=setTimeout(()=>ctrl.abort(),3500);
+  try{
+   const response=await fetch(request,{signal:ctrl.signal});
+   if(response.status>=500)return cached;
+   if(response.ok)await cache.put(request,response.clone()).catch(()=>{});
+   return response;
+  }catch{
+   return cached;
+  }finally{
+   clearTimeout(timer);
+  }
+ }
+ try{
+  const response=await fetch(request);
+  if(response.status>=500)return fallbackFromCache(cache,request,cached);
+  if(response.ok)await cache.put(request,response.clone()).catch(()=>{});
+  return response;
+ }catch{
+  return fallbackFromCache(cache,request,cached);
+ }
+}
+async function cacheFirst(request){
+ const cache=await caches.open(VERSION);
+ const cached=await cache.match(request);
+ if(cached)return cached;
+ try{
+  const response=await fetch(request);
+  if(response.ok)await cache.put(request,response.clone()).catch(()=>{});
+  return response;
+ }catch{return Response.error()}
+}
+self.addEventListener('fetch',event=>{
+ const req=event.request;
+ if(req.method!=='GET')return;
+ const url=new URL(req.url);
+ if(url.origin!==self.location.origin)return;
+ const path=url.pathname.toLowerCase();
+ if(path.endsWith('/demos.html')||path.endsWith('/app/demos.js'))return;
+ const updateImportant=req.mode==='navigate'||/\.(?:js|css|html|webmanifest)$/.test(path);
+ event.respondWith(updateImportant?onlineFirst(req):cacheFirst(req));
+});
+

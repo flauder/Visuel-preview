@@ -1,0 +1,291 @@
+/* Adaptive 12-column grid layout engine, 10 composition families, 5 graphic universes & focal framing (EF-09 à EF-14). */
+
+export const FAMILIES = [
+  { id: 1, name: 'Photographie immersive', kinds: ['photo', 'cover'], defaultKind: 'photo', usesGrid: true },
+  { id: 2, name: 'Image et texte côte à côte', kinds: ['photo-round'], defaultKind: 'photo-round', usesGrid: true },
+  { id: 3, name: 'Typographie monumentale', kinds: ['typo'], defaultKind: 'typo', usesGrid: true },
+  { id: 4, name: 'Comparaison', kinds: ['split'], defaultKind: 'split', usesGrid: false },
+  { id: 5, name: 'Chiffre clé', kinds: ['metrics'], defaultKind: 'metrics', usesGrid: true },
+  { id: 6, name: 'Graphique', kinds: ['bar', 'line', 'donut', 'radar'], defaultKind: 'bar', usesGrid: false },
+  { id: 7, name: 'Processus', kinds: ['timeline', 'cycle'], defaultKind: 'timeline', usesGrid: false },
+  { id: 8, name: 'Schéma pédagogique', kinds: ['pillars', 'infographic'], defaultKind: 'pillars', usesGrid: false },
+  { id: 9, name: 'Citation', kinds: ['quote'], defaultKind: 'quote', usesGrid: false },
+  { id: 10, name: 'Composition éditoriale', kinds: ['closing'], defaultKind: 'closing', usesGrid: true }
+];
+
+export const EXECUTIF_TOKENS = {
+  bg: '#0b0b0a',
+  ink: '#ece8e1',
+  muted: '#b9b5ae',
+  secondary: '#86827b',
+  line: '#2b2a27',
+  accent: '#b9a27a',
+  accentAlt: '#a9b4c2',
+  titleFont: '"Instrument Serif", Georgia, serif',
+  titleWeight: 400,
+  bodyFont: 'Inter, system-ui, sans-serif',
+  corners: 0,
+  margins1280: { x: 80, top: 56, bottom: 44 }
+};
+
+export const UNIVERSES = [
+  {
+    id: 'executif',
+    label: 'Exécutif sobre',
+    desc: 'Noir chaud, champagne, filets 1 px',
+    themeId: 'executif',
+    visualStyle: 'editorial',
+    fontStyle: 'serif-exec',
+    bgTexture: 'solid',
+    corners: 'sharp',
+    titleAlign: 'left',
+    overlay: 'subtle'
+  },
+  {
+    id: 'minimaliste',
+    label: 'Minimaliste',
+    desc: 'Blanc pur, espaces maîtrisés',
+    themeId: 'pure',
+    visualStyle: 'editorial',
+    fontStyle: 'modern',
+    bgTexture: 'solid',
+    corners: 'sharp',
+    titleAlign: 'left',
+    overlay: 'none'
+  },
+  {
+    id: 'magazine',
+    label: 'Magazine éditorial',
+    desc: 'Photo forte, typo affirmée',
+    themeId: 'terracotta',
+    visualStyle: 'magazine',
+    fontStyle: 'editorial',
+    bgTexture: 'solid',
+    corners: 'sharp',
+    titleAlign: 'left',
+    overlay: 'none'
+  },
+  {
+    id: 'cinematique',
+    label: 'Cinématique',
+    desc: 'Immersif, contrastes profonds',
+    themeId: 'night',
+    visualStyle: 'editorial',
+    fontStyle: 'modern',
+    bgTexture: 'solid',
+    corners: 'sharp',
+    titleAlign: 'left',
+    overlay: 'scrim'
+  },
+  {
+    id: 'humain',
+    label: 'Humain',
+    desc: 'Chaleureux, situations réelles',
+    themeId: 'sage',
+    visualStyle: 'glass',
+    fontStyle: 'modern',
+    bgTexture: 'solid',
+    corners: 'balanced',
+    titleAlign: 'left',
+    overlay: 'none'
+  }
+];
+
+export function getUniverse(id) {
+  return UNIVERSES.find(u => u.id === id) || UNIVERSES[0];
+}
+
+export function kindToFamily(kind) {
+  const f = FAMILIES.find(fam => fam.kinds.includes(kind));
+  return f ? f.name : 'Composition éditoriale';
+}
+
+export function familyToKind(familyName, slide = {}) {
+  const norm = String(familyName || '').toLowerCase();
+  if (norm.includes('photographie immersive')) return slide.kind === 'cover' ? 'cover' : 'photo';
+  if (norm.includes('côte à côte') || norm.includes('cote a cote')) return 'photo-round';
+  if (norm.includes('typographie monumentale')) return 'typo';
+  if (norm.includes('comparaison')) return 'split';
+  if (norm.includes('chiffre')) return 'metrics';
+  if (norm.includes('graphique')) {
+    const hasUserChart = slide.dataSource === 'user' && !!(slide.chartData && String(slide.chartData).trim());
+    if (!hasUserChart) return 'metrics';
+    if (['radar', 'bar', 'line', 'donut'].includes(slide.kind)) return slide.kind;
+    return slide.analysis?.chartSubtype || 'bar';
+  }
+  if (norm.includes('processus')) return slide.kind === 'cycle' ? 'cycle' : 'timeline';
+  if (norm.includes('schéma') || norm.includes('schema')) return slide.kind === 'infographic' ? 'infographic' : 'pillars';
+  if (norm.includes('citation')) return 'quote';
+  if (norm.includes('éditoriale') || norm.includes('editoriale')) return slide.kind === 'closing' ? 'closing' : 'typo';
+  return slide.kind || 'photo';
+}
+
+export function computeDefaultFocal(slide = {}) {
+  if (slide?.layout?.focal && typeof slide.layout.focal.fx === 'number' && typeof slide.layout.focal.fy === 'number') {
+    return {
+      fx: Math.max(0, Math.min(1, slide.layout.focal.fx)),
+      fy: Math.max(0, Math.min(1, slide.layout.focal.fy))
+    };
+  }
+  const text = `${slide.title || ''} ${slide.imagePrompt || ''} ${slide.analysis?.scene || ''} ${slide.analysis?.visualQuery || ''}`.toLowerCase();
+  const isPeople = /\b(person|people|portrait|team|executive|baker|artisan|student|customer|advisor|handshake|humain|equipe|dirigeant|client)\b/.test(text);
+  return { fx: 0.5, fy: isPeople ? 0.33 : 0.5 };
+}
+
+/**
+ * Compute adaptive 12-column composition object for any slide and format (EF-09, EF-11, EF-12).
+ */
+export function computeSlideLayout(slide = {}, format = '4:5', universeId = 'executif') {
+  const isWide = format === '16:9';
+  const W = isWide ? 1600 : 1080;
+  const H = isWide ? 900 : 1350;
+  const scaleX = W / 1280;
+  const scaleY = H / 720;
+
+  const isExec = universeId === 'executif';
+  const marginX = Math.round((isExec ? 80 : 64) * scaleX);
+  const marginTop = Math.round((isExec ? 56 : 48) * (isWide ? scaleY : scaleX));
+  const marginBottom = Math.round((isExec ? 44 : 44) * (isWide ? scaleY : scaleX));
+  const gutter = Math.round(24 * scaleX);
+  const cols = 12;
+  const usableW = W - marginX * 2;
+  const colW = (usableW - gutter * (cols - 1)) / cols;
+
+  const colX = startCol => marginX + startCol * (colW + gutter);
+  const colSpanW = span => span * colW + Math.max(0, span - 1) * gutter;
+
+  const title = String(slide.title || '').trim();
+  const isLongTitle = title.length > 60;
+  const isVeryLongTitle = title.length > 85;
+  const kind = slide.kind || 'photo';
+  const family = kindToFamily(kind);
+
+  // Adaptive title size (EF-11: lower size and widen textBox for titles > 60 chars)
+  let baseTitleSize = isWide
+    ? (kind === 'cover' ? 76 : kind === 'typo' ? 74 : kind === 'photo-round' ? 52 : 54)
+    : (kind === 'cover' ? 74 : kind === 'typo' ? 82 : kind === 'photo-round' ? 50 : 64);
+  if (isLongTitle) baseTitleSize = Math.round(baseTitleSize * 0.8);
+  if (isVeryLongTitle) baseTitleSize = Math.round(baseTitleSize * 0.85);
+  const titleSize = Math.max(30, baseTitleSize);
+
+  const universe = getUniverse(universeId);
+  const focal = computeDefaultFocal(slide);
+
+  let textBox;
+  let imageBox = null;
+  let overlay = universe.overlay || 'none';
+
+  if (kind === 'typo' || kind === 'closing') {
+    textBox = {
+      startCol: 0,
+      spanCols: 12,
+      x: colX(0),
+      y: isWide ? Math.round(H * 0.28) : Math.round(H * 0.26),
+      w: colSpanW(12),
+      h: Math.round(H * 0.46)
+    };
+    imageBox = null;
+  } else if (kind === 'photo' || kind === 'cover') {
+    // Photographie immersive : image pleine page (0,0,W,H) avec voile et texte en surimpression en bas
+    const overlayY = Math.round(H * (isWide ? 0.50 : 0.54));
+    imageBox = {
+      startCol: 0,
+      spanCols: 12,
+      x: 0,
+      y: 0,
+      w: W,
+      h: H,
+      share: 100
+    };
+    textBox = {
+      startCol: 0,
+      spanCols: isWide ? 9 : 12,
+      x: colX(0),
+      y: overlayY,
+      w: colSpanW(isWide ? 9 : 12),
+      h: H - overlayY - marginBottom
+    };
+    overlay = 'scrim';
+  } else if (kind === 'photo-round') {
+    // Image et texte côte à côte : image 6 à 7 colonnes à gauche, texte à droite (4:5 et 16:9)
+    const imgCols = isWide ? (isLongTitle ? 6 : 7) : 6;
+    const textCols = 12 - imgCols;
+    imageBox = {
+      startCol: 0,
+      spanCols: imgCols,
+      x: colX(0),
+      y: marginTop + 56,
+      w: colSpanW(imgCols),
+      h: H - marginTop - marginBottom - 76,
+      share: Math.round((imgCols / 12) * 100)
+    };
+    textBox = {
+      startCol: imgCols,
+      spanCols: textCols,
+      x: colX(imgCols),
+      y: marginTop + 88,
+      w: colSpanW(textCols),
+      h: H - marginTop - marginBottom - 110
+    };
+  } else if (isWide) {
+    const textCols = isLongTitle ? 6 : 5;
+    const imgCols = 12 - textCols;
+    textBox = {
+      startCol: 0,
+      spanCols: textCols,
+      x: colX(0),
+      y: marginTop + 90,
+      w: colSpanW(textCols),
+      h: H - marginTop - marginBottom - 110
+    };
+    imageBox = {
+      startCol: textCols,
+      spanCols: imgCols,
+      x: colX(textCols),
+      y: marginTop + 44,
+      w: colSpanW(imgCols),
+      h: H - marginTop - marginBottom - 64,
+      share: Math.round((imgCols / 12) * 100)
+    };
+  } else {
+    // 4:5 portrait pour schémas, graphiques, comparaison, chiffre clé
+    const textY = marginTop + 82;
+    const imgY = isLongTitle ? Math.round(H * 0.28) : Math.round(H * 0.25);
+    const imgH = kind === 'metrics' ? Math.round(H * 0.44) : Math.round(H * 0.48);
+    textBox = {
+      startCol: 0,
+      spanCols: 12,
+      x: colX(0),
+      y: textY,
+      w: colSpanW(12),
+      h: imgY - textY - 18
+    };
+    imageBox = {
+      startCol: 0,
+      spanCols: 12,
+      x: colX(0),
+      y: imgY,
+      w: colSpanW(12),
+      h: imgH,
+      share: Math.round((imgH / H) * 100)
+    };
+  }
+
+  return {
+    grid: { cols, gutter, colW, W, H },
+    textBox,
+    imageBox,
+    titleSize,
+    titleWeight: isExec ? 400 : 800,
+    lineHeight: isLongTitle ? 1.18 : 1.12,
+    margins: { x: marginX, top: marginTop, bottom: marginBottom },
+    spacing: isExec ? 'aéré' : 'normal',
+    align: universe.titleAlign || 'left',
+    focal,
+    overlay,
+    safeZone: { top: marginTop, bottom: H - marginBottom, left: marginX, right: W - marginX },
+    family,
+    kind,
+    chosenBy: slide?.layout?.chosenBy || 'auto'
+  };
+}

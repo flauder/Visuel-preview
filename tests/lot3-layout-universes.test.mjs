@@ -1,0 +1,203 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { FAMILIES, UNIVERSES, EXECUTIF_TOKENS, computeSlideLayout, computeDefaultFocal, familyToKind } from '../app/engine/layout.js';
+import { renderSlideToCanvas, THEMES, SLIDE_KINDS } from '../app/renderer.js';
+
+function createMockCanvas() {
+  const ops = [];
+  const ctx = {
+    scale() {}, save() {}, restore() {}, fillRect() {}, strokeRect() {}, rect() {},
+    beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, arc() {}, arcTo() {},
+    quadraticCurveTo() {}, fill() {}, stroke() {}, clip() {}, drawImage() {},
+    createLinearGradient: () => ({ addColorStop() {} }),
+    createRadialGradient: () => ({ addColorStop() {} }),
+    measureText: t => ({ width: String(t || '').length * 14 }),
+    fillText(t, x, y) { ops.push({ t: String(t || ''), x, y }); }
+  };
+  return { canvas: { width: 0, height: 0, getContext: () => ctx }, ops };
+}
+
+test('EF-14: tokens exacts de l’univers Exécutif sobre et 5 univers disponibles', () => {
+  assert.equal(UNIVERSES.length, 5);
+  assert.equal(UNIVERSES[0].id, 'executif');
+  assert.equal(THEMES.executif.bg, '#0b0b0a');
+  assert.equal(THEMES.executif.ink, '#ece8e1');
+  assert.equal(THEMES.executif.muted, '#b9b5ae');
+  assert.equal(THEMES.executif.secondary, '#86827b');
+  assert.equal(THEMES.executif.line, '#2b2a27');
+  assert.equal(THEMES.executif.accent, '#b9a27a');
+  assert.equal(THEMES.executif.accentAlt, '#a9b4c2');
+  assert.equal(EXECUTIF_TOKENS.corners, 0);
+});
+
+test('EF-10 & EF-11: les 10 familles rendues en 4:5 et 16:9 avec titre court et titre de 90 caractères sans erreur ni débordement', async () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = { fonts: { ready: Promise.resolve() } };
+  const shortTitle = 'Clarté et impact immédiat.';
+  const longTitle = 'Comment structurer une décision complexe en cinq minutes chrono devant un comité de direction exigeant';
+  assert.ok(longTitle.length >= 90);
+
+  try {
+    assert.equal(FAMILIES.length, 10);
+    assert.ok(SLIDE_KINDS.some(k => k.id === 'typo'));
+
+    for (const fam of FAMILIES) {
+      const kind = fam.defaultKind;
+      for (const format of ['4:5', '16:9']) {
+        for (const title of [shortTitle, longTitle]) {
+          const slide = {
+            kind,
+            title,
+            caption: 'Synthèse concrète adaptée au public.',
+            leftCol: 'Avant | Manuel',
+            rightCol: 'Après | Structuré',
+            pillars: ['Étape 1 | Clarifier', 'Étape 2 | Mesurer', 'Étape 3 | Agir', 'Étape 4 | Vérifier'],
+            quote: 'La simplicité est la sophistication suprême.',
+            columns: [{ name: 'Option A', tag: 'Simple', items: ['Rapide', 'Clair'], ideal: 'PME' }]
+          };
+          const layout = computeSlideLayout(slide, format, 'executif');
+          if (title.length > 60) {
+            const shortLayout = computeSlideLayout({ ...slide, title: shortTitle }, format, 'executif');
+            assert.ok(layout.titleSize < shortLayout.titleSize, `La taille du titre doit baisser pour >60 caractères (${kind} ${format})`);
+          }
+          const { canvas } = createMockCanvas();
+          const ok = await renderSlideToCanvas(canvas, slide, 0, 5, { format, themeId: 'executif', universeId: 'executif', fontStyle: 'serif-exec', corners: 'sharp' });
+          assert.equal(ok, true, `Échec rendu ${kind} en ${format}`);
+          assert.equal(canvas.width, format === '16:9' ? 1600 : 1080);
+          assert.equal(canvas.height, format === '16:9' ? 900 : 1350);
+        }
+      }
+    }
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('EF-11: paramètre scale réduit le canevas pour les vignettes sans affecter l’export scale=1', async () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = { fonts: { ready: Promise.resolve() } };
+  try {
+    const { canvas } = createMockCanvas();
+    await renderSlideToCanvas(canvas, { kind: 'typo', title: 'Test vignette' }, 0, 1, { format: '4:5', scale: 0.25 });
+    assert.equal(canvas.width, 270);
+    assert.equal(canvas.height, 338);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('EF-12: point focal tiers supérieur pour photos de personnes, centre sinon, et respect du choix manuel', () => {
+  assert.deepEqual(computeDefaultFocal({ title: 'Équipe en réunion', imagePrompt: 'portrait of executive team' }), { fx: 0.5, fy: 0.33 });
+  assert.deepEqual(computeDefaultFocal({ title: 'Architecture', imagePrompt: 'minimalist stone building' }), { fx: 0.5, fy: 0.5 });
+  assert.deepEqual(computeDefaultFocal({ layout: { focal: { fx: 0.2, fy: 0.8 }, chosenBy: 'user' } }), { fx: 0.2, fy: 0.8 });
+  assert.equal(familyToKind('Typographie monumentale'), 'typo');
+  assert.equal(familyToKind('Graphique', { title: 'Sans chartData', dataSource: 'user' }), 'metrics');
+});
+
+test('Section 9: Photographie immersive (pleine page + voile + texte en bas) vs Côte à côte (6-7 col gauche, texte droite) en 4:5 et 16:9', () => {
+  for (const format of ['4:5', '16:9']) {
+    const W = format === '16:9' ? 1600 : 1080;
+    const H = format === '16:9' ? 900 : 1350;
+
+    const imm = computeSlideLayout({ kind: 'photo', title: 'Titre court.' }, format, 'executif');
+    assert.equal(imm.imageBox.x, 0);
+    assert.equal(imm.imageBox.y, 0);
+    assert.equal(imm.imageBox.w, W);
+    assert.equal(imm.imageBox.h, H);
+    assert.equal(imm.overlay, 'scrim');
+    assert.ok(imm.textBox.y >= Math.round(H * 0.5), `Texte immersif doit être en bas (${format})`);
+
+    const side = computeSlideLayout({ kind: 'photo-round', title: 'Titre court.' }, format, 'executif');
+    assert.equal(side.imageBox.startCol, 0);
+    assert.ok(side.imageBox.spanCols >= 6 && side.imageBox.spanCols <= 7, `Image côte à côte sur 6-7 col (${format}), reçu ${side.imageBox.spanCols}`);
+    assert.equal(side.textBox.startCol, side.imageBox.spanCols);
+    assert.ok(side.textBox.x > side.imageBox.x + side.imageBox.w, `Texte côte à côte doit être à droite de l'image (${format})`);
+  }
+});
+
+test('Section 9: Comparaison en Exécutif sobre dessine 2 cadres en filet #2b2a27 1 px sans aplat', async () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = { fonts: { ready: Promise.resolve() } };
+  const strokes = [];
+  const fills = [];
+  const ctx = {
+    fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: 'left', globalAlpha: 1,
+    scale() {}, save() {}, restore() {}, rect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+    arc() {}, clip() {}, drawImage() {}, setLineDash() {},
+    createLinearGradient: () => ({ addColorStop() {} }),
+    createRadialGradient: () => ({ addColorStop() {} }),
+    measureText: t => ({ width: String(t || '').length * 12 }),
+    fillText() {},
+    fillRect(x, y, w, h) { fills.push({ style: this.fillStyle, x, y, w, h }); },
+    strokeRect(x, y, w, h) { strokes.push({ style: this.strokeStyle, lw: this.lineWidth, x, y, w, h }); },
+    fill() { fills.push({ style: this.fillStyle, path: true }); },
+    stroke() {}
+  };
+  try {
+    const canvas = { width: 0, height: 0, getContext: () => ctx };
+    await renderSlideToCanvas(canvas, {
+      kind: 'split',
+      title: 'Un chatbot répond. Un agent agit.',
+      leftCol: 'Le chatbot | Répond',
+      rightCol: 'L’agent | Agit'
+    }, 0, 7, { format: '4:5', themeId: 'executif', universeId: 'executif', fontStyle: 'serif-exec', corners: 'sharp' });
+
+    const hairlineFrames = strokes.filter(s => s.style === '#2b2a27' && s.lw === 1 && s.w > 300 && s.h > 400);
+    assert.equal(hairlineFrames.length, 2, `Attendu 2 cadres #2b2a27 de 1 px, trouvé ${hairlineFrames.length}`);
+    const cardFills = fills.filter(f => !f.path && !(f.x === 0 && f.y === 0 && f.w === 1080 && f.h === 1350));
+    assert.equal(cardFills.length, 0, 'Aucun aplat sur les colonnes Comparaison en Exécutif sobre');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('Section 9: Exécutif sobre supprime tous les arrondis et tout aplat champagne (accent en trait ou texte uniquement)', async () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = { fonts: { ready: Promise.resolve() } };
+  const champagneFills = [];
+  const roundedCalls = [];
+  const makeSpyCanvas = () => {
+    const ctx = {
+      fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: 'left', globalAlpha: 1,
+      scale() {}, save() {}, restore() {}, rect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+      arc() {}, clip() {}, drawImage() {}, setLineDash() {},
+      createLinearGradient: () => ({ addColorStop() {} }),
+      createRadialGradient: () => ({ addColorStop() {} }),
+      measureText: t => ({ width: String(t || '').length * 12 }),
+      fillText() {},
+      strokeRect() {},
+      stroke() {},
+      roundRect(x, y, w, h, r) { if (r > 0) roundedCalls.push({ r, x, y, w, h }); },
+      fillRect(x, y, w, h) {
+        if (String(this.fillStyle).toLowerCase() === '#b9a27a') champagneFills.push({ op: 'fillRect', x, y, w, h });
+      },
+      fill() {
+        if (String(this.fillStyle).toLowerCase() === '#b9a27a') champagneFills.push({ op: 'fill' });
+      }
+    };
+    return { width: 0, height: 0, getContext: () => ctx };
+  };
+
+  const kinds = ['pillars', 'timeline', 'bar', 'radar', 'line', 'donut', 'split', 'cycle', 'quote', 'typo', 'infographic'];
+  try {
+    for (const kind of kinds) {
+      const canvas = makeSpyCanvas();
+      await renderSlideToCanvas(canvas, {
+        kind,
+        title: 'Test Exécutif sobre',
+        caption: 'Synthèse.',
+        leftCol: 'Avant | Manuel',
+        rightCol: 'Après | Agent',
+        pillars: ['A | Un', 'B | Deux', 'C | Trois', 'D | Quatre'],
+        chartData: 'Vitesse : 94 | 42\nQualité : 88 | 65\nCoût : 84 | 50\nAutonomie : 91 | 30\nContrôle : 95 | 75',
+        dataSource: 'user'
+      }, 1, 7, { format: '4:5', themeId: 'executif', universeId: 'executif', fontStyle: 'serif-exec', corners: 'sharp' });
+    }
+    assert.equal(roundedCalls.length, 0, `Aucun arrondi autorisé en Exécutif sobre, trouvé: ${JSON.stringify(roundedCalls)}`);
+    assert.equal(champagneFills.length, 0, `Aucun aplat champagne autorisé en Exécutif sobre, trouvé: ${JSON.stringify(champagneFills)}`);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+

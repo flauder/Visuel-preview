@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#FBF8FC">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
+<title>Studio — De l'idée à la création</title>
+<link rel="icon" href="icons/favicon-32.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="manifest" href="studio-mobile.webmanifest">
+<link rel="stylesheet" href="studio-guide.css">
+<link rel="stylesheet" href="studio-aurora.css">
+<script src="studio-guide.js" defer></script>
+</head>
+<body class="aurora-guide" data-step="0">
+<header class="top">
+<a class="brand" href="studio-guide.html" aria-label="Studio, accueil">Studio<span>.</span></a>
+<span class="top-caption">STUDIO ÉDITORIAL</span>
+<a class="top-link" href="studio.html?view=projects">Mes créations <span aria-hidden="true">↗</span></a>
+</header>
+<main class="shell">
+<div class="progress-top">
+<span id="phase-label" aria-live="polite" aria-atomic="true">Votre contenu</span>
+<span id="step-count">01 / 06</span>
+</div>
+<div class="progress-track" role="progressbar" aria-label="Progression du parcours" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress"><div id="progress-fill"></div></div>
+<div class="panel">
+<section id="content-step" aria-labelledby="content-title">
+ <div class="editorial-intro">
+ <p class="eyebrow">STUDIO ÉDITORIAL · CRÉATION LOCALE</p>
+ <h1 id="content-title">Une idée. <em>Un message qui compte.</em></h1>
+ <p class="description">Dictez ou écrivez votre contenu. Studio construit une mise en page claire, sans inventer vos propos.</p>
+</div>
+<div class="idea-composer">
+ <label for="source-content" class="field-label">Quelle est votre idée ?</label>
+ <textarea id="source-content" rows="4" maxlength="16000" placeholder="Écrivez votre sujet ou vos points clés (une idée par ligne)."></textarea>
+ <div class="composer-controls">
+  <button type="button" class="voice-quiet" id="mic-start" aria-pressed="false" aria-describedby="voice-notice" title="Dicter mon contenu">
+   <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.5" width="6" height="12" rx="3"></rect><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6"></path></svg>
+   <span id="voice-label">Dicter</span>
+  </button>
+  <button type="button" id="mic-stop" class="voice-stop" hidden>Terminer</button>
+  <span id="char-count">0 caractère</span>
+ </div>
+ <p class="notice" id="voice-notice" role="status" aria-live="polite" hidden></p>
+ <div id="guide-coach" class="coach-card" role="status" aria-live="polite"></div>
+</div>
+<div class="quick-formats">
+ <p class="quick-label">Format</p>
+ <div class="quick-formats-grid" role="group" aria-label="Format de la création">
+  <button type="button" data-quick-format="carrousel" aria-pressed="true"><strong>Carrousel LinkedIn</strong><small>4:5 · plusieurs pages</small></button>
+  <button type="button" data-quick-format="square" aria-pressed="false"><strong>Post carré</strong><small>1:1 · une page</small></button>
+  <button type="button" data-quick-format="presentation" aria-pressed="false"><strong>Présentation</strong><small>16:9 · plusieurs pages</small></button>
+ </div>
+</div>
+<div class="direct-create"><button id="create-direct" class="btn-primary" type="button">Créer mon visuel <span aria-hidden="true">→</span></button></div>
+<details class="author-details">
+ <summary>Personnaliser (pages, auditoire, style d'images, signature)</summary>
+ <div class="quick-goals">
+  <p class="quick-label">Combien de pages ?</p>
+  <div class="quick-goals-grid" role="group" aria-label="Nombre de pages">
+   <button type="button" data-quick-pages="0" aria-pressed="true">Auto</button>
+   <button type="button" data-quick-pages="4" aria-pressed="false">4 pages</button>
+   <button type="button" data-quick-pages="6" aria-pressed="false">6 pages</button>
+   <button type="button" data-quick-pages="8" aria-pressed="false">8 pages</button>
+   <button type="button" data-quick-pages="10" aria-pressed="false">10 pages</button>
+  </div>
+ </div>
+ <div class="quick-goals">
+  <p class="quick-label">Pour quel auditoire ?</p>
+  <div class="quick-goals-grid" role="group" aria-label="Auditoire cible">
+   <button type="button" data-quick-audience="professionnels" aria-pressed="false">Dirigeants / Pro</button>
+   <button type="button" data-quick-audience="clients" aria-pressed="false">Clients</button>
+   <button type="button" data-quick-audience="public" aria-pressed="false">Grand public</button>
+   <button type="button" data-quick-audience="equipe" aria-pressed="false">Équipe</button>
+  </div>
+ </div>
+ <div class="quick-goals">
+  <p class="quick-label">Style d'images souhaité</p>
+  <div class="quick-goals-grid" role="group" aria-label="Style d'images">
+   <button type="button" data-quick-imgstyle="photoreal" aria-pressed="true">Photos ultra-réalistes</button>
+   <button type="button" data-quick-imgstyle="people" aria-pressed="false">Personnes réalistes</button>
+   <button type="button" data-quick-imgstyle="3d" aria-pressed="false">Images 3D</button>
+   <button type="button" data-quick-imgstyle="graphic" aria-pressed="false">Graphisme</button>
+  </div>
+ </div>
+ <div class="quick-goals">
+  <p class="quick-label">Intention</p>
+  <div class="quick-goals-grid" role="group" aria-label="Intention de création">
+   <button type="button" data-quick-goal="informer" aria-pressed="false">Informer</button>
+   <button type="button" data-quick-goal="convaincre" aria-pressed="false">Convaincre</button>
+   <button type="button" data-quick-goal="former" aria-pressed="false">Former</button>
+   <button type="button" data-quick-goal="inspirer" aria-pressed="false">Inspirer</button>
+  </div>
+ </div>
+ <div class="quick-goals">
+  <p class="quick-label">Structure des pages</p>
+  <div class="quick-goals-grid" role="group" aria-label="Approche visuelle">
+   <button type="button" data-quick-angle="auto" aria-pressed="true">Varié (auto)</button>
+   <button type="button" data-quick-angle="photo" aria-pressed="false">Visuels &amp; photos</button>
+   <button type="button" data-quick-angle="compare" aria-pressed="false">Avant / Après</button>
+   <button type="button" data-quick-angle="pillars" aria-pressed="false">Piliers clés</button>
+   <button type="button" data-quick-angle="method" aria-pressed="false">Méthode / cycle</button>
+  </div>
+ </div>
+ <label for="author" class="field-label">Signature (en haut à gauche)</label>
+ <input id="author" type="text" maxlength="90" autocomplete="name" placeholder="Exemple : Xavier Flauder">
+</details>
+</section>
+<section id="question-step" aria-labelledby="question-title" hidden>
+ <p class="eyebrow" id="question-eyebrow">LE CONTEXTE</p>
+ <h1 id="question-title"></h1>
+ <p class="description" id="question-description"></p>
+ <div id="choices" class="choices" role="group" aria-labelledby="question-title"></div>
+ <div class="custom-wrap">
+  <button type="button" id="custom-toggle" class="custom-toggle" aria-expanded="false">Préciser ma réponse <span aria-hidden="true">+</span></button>
+  <div id="custom-panel" hidden><label for="custom-answer" class="field-label">Votre réponse</label><input id="custom-answer" maxlength="100" autocomplete="off" placeholder="Votre précision..."></div>
+ </div>
+</section>
+<section id="review-step" aria-labelledby="review-title" hidden>
+ <p class="eyebrow">VOTRE BRIEF EST PRÊT</p>
+ <h1 id="review-title">À vous la <em>création.</em></h1>
+ <p class="description">Tout est prêt. Vérifiez vos choix et découvrez trois directions graphiques.</p>
+ <div class="review">
+  <div class="review-source"><span>Votre contenu</span><p id="review-content"></p><button type="button" data-edit-step="0">Modifier</button></div>
+  <div id="review-answers"></div>
+ </div>
+ <p class="notice">Génération graphique locale, sans appel API payant. Les textes et les éléments restent modifiables.</p>
+</section>
+<div id="error" class="error" role="alert" hidden></div>
+<button id="backup-draft" class="backup-button" type="button" hidden>Télécharger une copie de mon brief (.json)</button>
+</div>
+<footer class="actions">
+<button type="button" id="back" class="btn-back" hidden>Retour</button>
+<button type="button" id="skip" class="btn-skip" hidden>Passer</button>
+<button type="button" id="next" class="btn-primary">Continuer <span aria-hidden="true">→</span></button>
+</footer>
+<nav class="aurora-bottom-nav" aria-label="Navigation principale">
+ <button type="button" id="nav-create" class="active" aria-current="page"><span class="nav-symbol" aria-hidden="true">⌂</span>Créer</button>
+ <a href="studio.html?view=projects"><span class="nav-symbol" aria-hidden="true">▱</span>Mes créations</a>
+ <button type="button" id="nav-inspire"><span class="nav-symbol" aria-hidden="true">✧</span>Inspirations</button>
+</nav>
+</main>
+<dialog id="inspiration-dialog" class="inspiration-dialog" aria-labelledby="inspiration-title">
+ <div class="inspiration-heading"><p class="eyebrow">POUR COMMENCER</p><h2 id="inspiration-title">Une idée pour vous lancer.</h2><button type="button" id="inspiration-close" aria-label="Fermer">×</button></div>
+ <div class="inspiration-grid">
+  <button data-inspiration="ia" type="button"><span class="inspiration-art insp-ia" aria-hidden="true"></span><strong>Le futur du travail</strong><small>Expliquer les agents IA et la place de l'humain</small></button>
+  <button data-inspiration="impact" type="button"><span class="inspiration-art insp-impact" aria-hidden="true"></span><strong>Un message qui marque</strong><small>Créer un visuel LinkedIn percutant</small></button>
+  <button data-inspiration="science" type="button"><span class="inspiration-art insp-science" aria-hidden="true"></span><strong>Expliquer simplement</strong><small>Rendre une idée complexe accessible</small></button>
+  <button data-inspiration="story" type="button"><span class="inspiration-art insp-story" aria-hidden="true"></span><strong>Raconter une histoire</strong><small>Une mini-série en carrousel</small></button>
+ </div>
+</dialog>
+</body>
+</html>

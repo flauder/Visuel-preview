@@ -1,0 +1,37 @@
+{
+  "name": "Studio — Atelier créatif",
+  "short_name": "Studio",
+  "description": "Création visuelle guidée, retouche et exports sur mobile. Sans API payante.",
+  "lang": "fr",
+  "start_url": "./studio-guide.html",
+  "scope": "./",
+  "id": "./studio-guide.html",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#FBF8FC",
+  "theme_color": "#FBF8FC",
+  "categories": [
+    "productivity",
+    "design"
+  ],
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

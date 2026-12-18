@@ -1,0 +1,101 @@
+
+/* Mobile-first shell. Desktop editor unchanged. */
+.mobile-only,#mobile-nav{display:none!important}
+@media screen and (max-width:760px){
+ :root{--bg:#141614;--panel:#1b1e1b;--line:#343a34;--gold:#dcc29a;--nav-h:64px}
+ html,body{width:100%;height:100%;height:100dvh;overflow:hidden}
+ body{min-height:0;display:flex;flex-direction:column;font-size:15px}
+ body>header{flex:0 0 auto;min-height:58px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 10px;padding:calc(10px + env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-right,0px)) 8px max(12px,env(safe-area-inset-left,0px));align-items:center;background:var(--bg)}
+ header .brand{min-width:0;font-size:23px;letter-spacing:-1.3px}header .brand small{font-size:7px;letter-spacing:.9px}
+ header #name{width:100%;min-width:0;font-size:14px;padding:8px 4px;overflow:hidden;text-overflow:ellipsis}
+ header #export{min-height:44px;font-size:13px;padding:8px 12px}
+ header>.spacer,header #undo,header #redo,header #save,header #cinema-pro-export{display:none}
+ header #status{display:block;grid-column:1/-1;color:var(--muted);font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:12px}
+ main{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;flex:1;min-height:0;overflow:hidden}
+ main>nav:not(#mobile-nav){display:none}
+ main>#library,main>.workspace,main>#inspector,main>#mobile-more{display:none!important;grid-column:1;grid-row:1;min-width:0;min-height:0;max-height:none;overflow:auto;overscroll-behavior:contain;border:0}
+ main[data-mobile-view=create]>#library,main[data-mobile-view=projects]>#library,main[data-mobile-view=panel]>#library,main[data-mobile-view=properties]>#inspector,main[data-mobile-view=more]>#mobile-more{display:block!important}
+ main[data-mobile-view=edit]>.workspace{display:flex!important;overflow:hidden}
+ .mobile-only{display:block!important}
+ #mobile-nav{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr));grid-column:1;grid-row:2;gap:0;min-height:var(--nav-h);padding:4px max(5px,env(safe-area-inset-right,0px)) calc(5px + env(safe-area-inset-bottom,0px)) max(5px,env(safe-area-inset-left,0px));background:#191c19;border:0;border-top:1px solid var(--line);overflow:visible}
+ #mobile-nav button{min-height:52px;gap:4px;font-size:12px;padding:5px 2px;color:#a8ada5}
+ #mobile-nav button[aria-current=page]{color:var(--gold);background:#303329;border-radius:12px}
+ #mobile-nav button span{font-size:11px;font-weight:600}
+ #library,#inspector,#mobile-more{padding:18px 18px 24px;background:var(--bg)}
+ #library h2,#mobile-more h2{font-size:clamp(29px,8vw,40px);font-weight:700;letter-spacing:-1.8px;line-height:1.04;margin:12px 0}
+ .mobile-library-top,.mobile-inspector-top{display:flex!important;align-items:center;justify-content:space-between;gap:8px;color:var(--muted);font-size:11px}
+ .mobile-library-top button,.mobile-inspector-top button{min-height:44px;font-size:12px}
+ .quiet{background:transparent}
+ [data-panel=create] .express-local{display:none}
+ [data-panel=create] textarea#brief{font-size:16px;min-height:124px;max-height:230px;border-radius:12px;padding:12px;line-height:1.45;resize:vertical}
+ input,textarea,select{font-size:16px;min-height:44px}
+ label{font-size:12px;margin:12px 0 6px}
+ button{min-height:44px}
+ button.primary.wide{font-size:15px;min-height:52px;border-radius:11px;margin:14px 0 6px}
+ .voice-button{font-size:13px;min-height:44px}
+ .express-actions button{min-height:44px;font-size:12px}
+ .muted{font-size:13px;line-height:1.5}
+ .express-results{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ .express-results .concept{margin:0;min-width:0;align-self:start}
+ .express-results .concept:first-child{grid-column:1/-1}
+ .express-results .concept svg{max-height:300px;object-fit:contain}
+ .express-results .concept strong{font-size:13px}
+ .workspace{background:#101310}
+ .mobile-edit-heading{display:flex!important;justify-content:space-between;align-items:center;padding:11px 14px;gap:8px}
+ .mobile-edit-heading>div:first-child{min-width:0}
+ .mobile-edit-heading .eyebrow{margin:0 0 3px}
+ .mobile-edit-heading h2{font-size:18px;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.4px}
+ .mobile-history{display:flex;gap:5px}.mobile-history button{width:44px;height:44px;padding:9px}
+ .workspace>.toolbar{flex:0 0 auto;flex-wrap:nowrap;overflow-x:auto;gap:5px;padding:5px 10px;scrollbar-width:none}
+ .workspace>.toolbar button{min-height:44px;white-space:nowrap;font-size:12px}
+ .workspace>.toolbar #add-text,.workspace>.toolbar #cinema-present,.workspace>.toolbar .spacer{display:none}
+ .workspace>.toolbar .zoom{flex:none}
+ .workspace>.toolbar .zoom input{width:64px}
+ .mobile-canvas-hint{display:flex!important;align-items:center;justify-content:space-between;gap:6px;padding:5px 12px;font-size:11px;color:var(--muted);min-height:44px}
+ .mobile-canvas-hint button{min-height:44px;font-size:12px}
+ #viewport{min-height:0;flex:1 1 0;padding:12px;overscroll-behavior:contain;background-size:16px 16px}
+ .workspace>.assistant{display:none}
+ .workspace>footer{flex:0 0 auto;flex-wrap:nowrap;overflow-x:auto;padding:5px 10px;gap:5px}
+ .workspace>footer button{min-height:44px;font-size:11px}
+ .mobile-edit-actions{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;padding:8px 10px;background:var(--panel);border-top:1px solid var(--line)}
+ .mobile-edit-actions button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:50px;padding:5px 2px;font-size:11px}
+ #inspector .layer button{min-height:44px}
+ #inspector .prop input[type=color]{height:44px}
+ .mobile-menu{display:grid;gap:8px;margin-top:18px}
+ .mobile-menu button{text-align:left;font-size:16px;padding:14px;display:flex;flex-direction:column;gap:5px;border-radius:12px}
+ .mobile-menu button span{font-size:12px;color:var(--muted)}
+ dialog:not(#cinema-player){width:calc(100% - 24px);max-width:420px;max-height:85dvh;overflow:auto;padding:18px;border-radius:16px}
+ #mobile-text-value{font-size:16px;min-height:140px}
+ .cinema-player-controls{padding-bottom:calc(12px + env(safe-area-inset-bottom,0px))}
+ .cinema-player-controls button{min-height:44px;width:auto}
+}
+@media print{.mobile-only,#mobile-nav{display:none!important}}
+
+/* Studio One: one prompt, one action, then a visual gallery. */
+.simple-intro{font-size:14px;line-height:1.55;color:var(--muted);max-width:34ch;margin:8px 0 24px}
+.simple-options{border-top:0;margin:12px 0;padding:0}
+.simple-options summary{font-size:12px;color:var(--muted)}
+.simple-create{display:flex;align-items:center;justify-content:space-between;text-align:left}
+.simple-example{display:block;width:100%;border:0;background:transparent;color:var(--muted);font-size:12px;text-align:center}
+.simple-result-heading>button{background:transparent;border:0;padding:6px 0;color:var(--gold)}
+.simple-result-heading h2{margin-bottom:20px!important}
+.express-results .concept .simple-recommended{color:var(--gold);font-size:10px;letter-spacing:1.5px;text-transform:uppercase;padding:10px 10px 0}
+@media screen and (max-width:760px){
+ [data-panel=create] #simple-compose .eyebrow{margin-top:24px}
+ [data-panel=create] #simple-compose h2{font-size:clamp(38px,11vw,56px);letter-spacing:-2.7px;font-weight:700}
+ #simple-compose .brief-heading{margin-top:18px}
+ #simple-compose #brief{min-height:144px;background:#222622;border:1px solid #444b41;padding:14px;border-radius:16px;box-shadow:0 12px 30px #0002}
+ #simple-compose .simple-create{min-height:58px;font-size:17px;border-radius:14px}
+ #simple-compose .simple-create span{font-size:21px}
+ #simple-compose .simple-example{min-height:44px}
+ #simple-compose #voice-status{font-size:11px}
+ #simple-results .express-results{display:flex;flex-direction:column;gap:14px}
+ #simple-results .express-results .concept{width:100%;border-radius:14px}
+ #simple-results .express-results .concept svg{max-height:340px}
+ #simple-results .concept strong{font-size:16px;padding:13px 12px 6px}
+ #simple-results .concept small{font-size:12px;padding:0 12px 14px}
+ .workspace>.toolbar{display:none}
+ .workspace[data-simple-tools=open]>.toolbar{display:flex}
+ .mobile-canvas-hint #mobile-selection{flex:1}
+ .mobile-canvas-hint #simple-tools,.mobile-canvas-hint #mobile-fit{padding:7px;min-width:44px}
+}
