@@ -184,6 +184,8 @@ export function computeSlideLayout(slide = {}, format = '4:5', universeId = 'exe
   let textBox;
   let imageBox = null;
   let overlay = universe.overlay || 'none';
+  let textZone = 'bottom';
+  let strongScrim = false;
 
   if (kind === 'typo' || kind === 'closing') {
     textBox = {
@@ -196,8 +198,16 @@ export function computeSlideLayout(slide = {}, format = '4:5', universeId = 'exe
     };
     imageBox = null;
   } else if (kind === 'photo' || kind === 'cover') {
-    // Photographie immersive : image pleine page (0,0,W,H) avec voile et texte en surimpression en bas
-    const overlayY = Math.round(H * (isWide ? 0.50 : 0.54));
+    // Photographie immersive : image pleine page (0,0,W,H), texte placé dans la zone la plus calme à l'opposé du point focal
+    const placeTop = focal.fy > 0.55;
+    textZone = placeTop ? 'top' : 'bottom';
+    strongScrim = focal.fy >= 0.42 && focal.fy <= 0.58;
+    const overlayY = placeTop
+      ? (marginTop + 56)
+      : Math.round(H * (isWide ? 0.52 : 0.56));
+    const boxH = placeTop
+      ? Math.round(H * (isWide ? 0.38 : 0.36))
+      : (H - overlayY - marginBottom);
     imageBox = {
       startCol: 0,
       spanCols: 12,
@@ -213,7 +223,7 @@ export function computeSlideLayout(slide = {}, format = '4:5', universeId = 'exe
       x: colX(0),
       y: overlayY,
       w: colSpanW(isWide ? 9 : 12),
-      h: H - overlayY - marginBottom
+      h: boxH
     };
     overlay = 'scrim';
   } else if (kind === 'photo-round') {
@@ -285,6 +295,8 @@ export function computeSlideLayout(slide = {}, format = '4:5', universeId = 'exe
     grid: { cols, gutter, colW, W, H },
     textBox,
     imageBox,
+    textZone,
+    strongScrim,
     titleSize,
     titleWeight: isExec ? 400 : 800,
     lineHeight: isLongTitle ? 1.18 : 1.12,

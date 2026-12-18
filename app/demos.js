@@ -121,7 +121,8 @@ async function resolveSlideImageReal(slide, layout, useGemini, signal, usedUrls 
       for (let attempt = 0; attempt < 3; attempt++) {
         imgData = await generateImageWithGemini(prompt, signal, ratio);
         check = await verifyImageWithGemini(imgData, slide.analysis?.keyMessage || slide.title, signal);
-        if (!check || check.score >= 7 || !check.correctedPrompt) break;
+        const rejected = check && (check.hasBrand || check.hasChild || check.contradictsText || check.score < 7);
+        if (!rejected || !check?.correctedPrompt) break;
         prompt = check.correctedPrompt;
       }
       slide.image = await compressImageDataUrl(imgData);

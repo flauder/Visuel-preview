@@ -142,6 +142,15 @@ function isTwoShortParallelSentences(text) {
   return !!(n1 && n2 && n1 !== n2);
 }
 
+export function getBrands() {
+  const lex = getLexicon();
+  return Array.isArray(lex?._brands) ? lex._brands : [
+    'audi', 'bmw', 'mercedes', 'porsche', 'ferrari', 'tesla', 'toyota', 'honda', 'ford',
+    'volkswagen', 'renault', 'peugeot', 'citroen', 'volvo', 'apple', 'iphone', 'macbook',
+    'google', 'microsoft', 'amazon', 'samsung', 'nike', 'adidas', 'coca cola', 'starbucks', 'mcdonalds', 'ikea', 'rolex'
+  ];
+}
+
 function extractConcreteNouns(slide) {
   const lex = getLexicon();
   const sources = [
@@ -153,7 +162,7 @@ function extractConcreteNouns(slide) {
     slide?.visualMetaphor || ''
   ];
   const compoundKeys = Object.keys(lex)
-    .filter(k => k.includes(' '))
+    .filter(k => typeof lex[k] === 'string' && k.includes(' '))
     .sort((a, b) => b.length - a.length);
 
   const foundFr = [];
@@ -179,7 +188,7 @@ function extractConcreteNouns(slide) {
     // 2. Ensuite les mots seuls restants
     const tokens = norm.split(/\s+/).filter(Boolean);
     for (const tok of tokens) {
-      if (lex[tok] && !seen.has(tok)) {
+      if (typeof lex[tok] === 'string' && !seen.has(tok)) {
         seen.add(tok);
         foundFr.push(tok);
         foundEn.push(lex[tok]);
@@ -221,9 +230,10 @@ export function parseBrief(rawText) {
     const n = normalizeText(val);
     if (n.includes('executif') || n.includes('sobre') || n.includes('champagne') || n.includes('noir')) return 'executif';
     if (n.includes('minimal')) return 'minimaliste';
-    if (n.includes('magazine') || n.includes('editorial') || n.includes('terracotta')) return 'magazine';
+    if (n.includes('magazine') || n.includes('terracotta')) return 'magazine';
     if (n.includes('cinema') || n.includes('nuit') || n.includes('sombre')) return 'cinematique';
     if (n.includes('humain') || n.includes('chaleureux') || n.includes('sauge')) return 'humain';
+    if (n.includes('editorial')) return 'executif';
     return null;
   };
 
@@ -511,6 +521,7 @@ export function analyzeSlide(slide = {}, context = {}) {
     secondaryIntent: secondary ? secondary.intent : null,
     secondaryFamily: secondary ? secondary.family : null,
     confidence: primary.confidence,
+    audience: audProfile.label,
     keyMessage: title.replace(/\n+/g, ' ').trim() || caption.slice(0, 90),
     subject,
     action,

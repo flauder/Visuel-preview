@@ -204,4 +204,36 @@ test('E2E Brief 8 pages: consignes séparées, 8 slides du plan, noms composés 
   }
 });
 
+test('Slide 7/8 (Point 1): exclut les photos d’enfants sauf audience Collégiens ou texte parlant d’enfants', () => {
+  const childCar = { url: 'https://x.test/kid.jpg', title: 'Young child holding car steering wheel', tags: ['kid', 'steering', 'wheel'], width: 1400, height: 900 };
+  const adultCar = { url: 'https://x.test/adult.jpg', title: 'Hands holding leather steering wheel on highway', tags: ['hands', 'steering', 'wheel'], width: 1400, height: 900 };
+  const concept = { visualQuery: 'hand steering wheel', scene: 'Calm hands holding steering wheel' };
+
+  assert.equal(scoreCandidate(childCar, concept, { audience: 'Dirigeants', keyMessage: 'Les limites de l’autonomie' }), 0, 'Photo d’enfant exclue pour Dirigeants');
+  assert.ok(scoreCandidate(adultCar, concept, { audience: 'Dirigeants', keyMessage: 'Les limites de l’autonomie' }) >= RELEVANCE_THRESHOLD);
+  assert.ok(scoreCandidate(childCar, concept, { audience: 'Collégiens', keyMessage: 'Comprendre la conduite' }) >= RELEVANCE_THRESHOLD, 'Autorisé pour audience Collégiens');
+  assert.ok(scoreCandidate(childCar, concept, { audience: 'Grand public', keyMessage: 'Sécurité des enfants en voiture' }) >= RELEVANCE_THRESHOLD, 'Autorisé si le texte parle d’enfants');
+});
+
+test('Slide 7/8 (Point 2): exclut les photos avec marque identifiable (lexicon.json) et rejette sur hasBrand / hasChild / contradictsText avec Gemini', async () => {
+  const concept = { visualQuery: 'hand steering wheel', scene: 'Hands on steering wheel' };
+  const bmw = { url: 'https://x.test/bmw.jpg', title: 'Driver hands on BMW steering wheel logo', tags: ['bmw', 'steering', 'wheel'], width: 1600, height: 1000 };
+  const mercedes = { url: 'https://x.test/mb.jpg', title: 'Mercedes interior steering wheel', tags: ['mercedes', 'steering', 'wheel'], width: 1600, height: 1000 };
+  const clean = { url: 'https://x.test/clean.jpg', title: 'Calm driver hands on leather steering wheel', tags: ['hands', 'steering', 'wheel'], width: 1600, height: 1000 };
+
+  assert.equal(scoreCandidate(bmw, concept, { audience: 'Dirigeants', keyMessage: 'Les limites' }), 0, 'Marque BMW exclue');
+  assert.equal(scoreCandidate(mercedes, concept, { audience: 'Dirigeants', keyMessage: 'Les limites' }), 0, 'Marque Mercedes exclue');
+  assert.ok(scoreCandidate(clean, concept, { audience: 'Dirigeants', keyMessage: 'Les limites' }) >= RELEVANCE_THRESHOLD);
+
+  // Rejet Gemini si hasBrand, hasChild ou contradictsText vaut true même avec score >= 7
+  const rejectedRes = await selectBestImage(concept, { audience: 'Dirigeants', keyMessage: 'Les limites' }, null, {
+    fetchCandidates: async () => [clean],
+    downloadSafe: async u => `data:image/jpeg;base64,${u}`,
+    verifyWithGemini: async () => ({ score: 8, hasBrand: false, hasChild: false, contradictsText: true, reason: 'Contredit le message' })
+  });
+  assert.equal(rejectedRes.ok, false, 'Image contredisant le texte doit être rejetée par la vérification Gemini');
+  assert.equal(rejectedRes.fallbackConceptC, true);
+});
+
+
 

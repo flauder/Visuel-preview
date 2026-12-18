@@ -1,8 +1,11 @@
 /* Pure image relevance scoring, candidate ranking, fallback-to-Concept-C & staleness engine (EF-15 à EF-18). */
 
-import { normalizeText, hashSlideText } from './semantic.js';
+import { normalizeText, hashSlideText, getBrands } from './semantic.js';
 
 export const RELEVANCE_THRESHOLD = 0.3;
+
+const CHILD_META_RE = /\b(child|children|kid|kids|baby|babies|toddler|toddlers|girl|girls|boy|boys|infant|enfant|enfants|bebe)\b/i;
+const CHILD_CONTEXT_RE = /\b(enfant|enfants|fille|garcon|bebe|collegien|collegiens|eleve|eleves|ecole|child|children|kid|kids|baby|toddler)\b/i;
 
 const EN_STOP = new Set([
   'the', 'and', 'for', 'with', 'from', 'that', 'this', 'into', 'over', 'near', 'under',
@@ -36,7 +39,8 @@ const GENERIC_MODIFIERS = new Set([
   'natural', 'warm', 'bright', 'dark', 'french', 'european', 'human', 'daily', 'real',
   'work', 'working', 'cleaner', 'assistant', 'interface', 'system', 'device', 'tool',
   'machine', 'concept', 'abstract', 'background', 'analog', 'wooden', 'metal', 'steel',
-  'glass', 'leather', 'brass', 'open', 'closed', 'small', 'large', 'fast', 'slow'
+  'glass', 'leather', 'brass', 'open', 'closed', 'small', 'large', 'fast', 'slow',
+  'hand', 'hands', 'person', 'people', 'man', 'woman'
 ]);
 
 export function extractMainNoun(visualQuery) {
@@ -46,8 +50,31 @@ export function extractMainNoun(visualQuery) {
   return specific || terms[terms.length - 1];
 }
 
+export function hasDisallowedChild(metaText, analysis = {}, concept = {}) {
+  if (!CHILD_META_RE.test(metaText)) return false;
+  const aud = normalizeText(analysis?.audience || concept?.audience || '');
+  if (aud.includes('collegien')) return false;
+  const slideContext = normalizeText(`${analysis?.keyMessage || ''} ${analysis?.subject || ''} ${concept?.scene || ''}`);
+  if (CHILD_CONTEXT_RE.test(slideContext)) return false;
+  return true;
+}
+
+export function hasIdentifiableBrand(metaText, analysis = {}) {
+  const brands = getBrands();
+  const slideTxt = normalizeText(`${analysis?.keyMessage || ''} ${analysis?.subject || ''}`);
+  const paddedMeta = ` ${metaText.replace(/[^a-z0-9\s-]/g, ' ').replace(/\s+/g, ' ')} `;
+  for (const rawBrand of brands) {
+    const b = normalizeText(rawBrand).trim();
+    if (!b) continue;
+    if (slideTxt.includes(b)) continue;
+    if (paddedMeta.includes(` ${b} `)) return true;
+  }
+  return false;
+}
+
 /**
  * EF-16.2: Estimated metadata relevance score (0..1) based on visualQuery, subject, action & scene,
+ * excluding child photos (unless Collégiens/child text) and identifiable brands,
  * requiring the main scene noun to be present in candidate metadata, plus resolution & orientation bonuses.
  */
 export function scoreCandidate(candidate, concept = {}, analysis = {}, layout = null) {
@@ -67,6 +94,16 @@ export function scoreCandidate(candidate, concept = {}, analysis = {}, layout = 
     Array.isArray(candidate.tags) ? candidate.tags.join(' ') : (candidate.tags || ''),
     candidate.description || ''
   ].join(' '));
+
+  // Exclure les photos d'enfants (sauf audience Collégiens ou texte parlant d'enfants)
+  if (hasDisallowedChild(metaText, analysis, concept)) {
+    return 0;
+  }
+
+  // Exclure les photos comportant une marque identifiable
+  if (hasIdentifiableBrand(metaText, analysis)) {
+    return 0;
+  }
 
   // Le nom principal de la scène (ex: "vacuum" pour "robot vacuum cleaner") doit figurer dans les métadonnées
   const mainNoun = extractMainNoun(rawQuery);
@@ -156,7 +193,7 @@ export async function selectBestImage(concept = {}, analysis = {}, layout = null
           if (check.focal && typeof check.focal.fx === 'number' && typeof check.focal.fy === 'number') {
             focal = check.focal;
           }
-          if (check.score < 7) continue;
+          if (check.hasBrand || check.hasChild || check.contradictsText || check.score < 7) continue;
         }
       } catch {
         // EF-17: on 429 or error, keep image with verified: false

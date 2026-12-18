@@ -154,15 +154,15 @@ function wrapText(ctx, text, maxW, maxLines = 4) {
   return wrapTextInfo(ctx, text, maxW, maxLines).lines;
 }
 
-function fitTitle(ctx, text, maxW, maxLines, startSize, minSize = 22, fontFamily = 'Inter, sans-serif', uppercase = false) {
+function fitTitle(ctx, text, maxW, maxLines, startSize, minSize = 22, fontFamily = 'Inter, sans-serif', uppercase = false, fontWeight = 800) {
   const raw = uppercase ? String(text || '').toUpperCase() : String(text || '');
   const floorSize = Math.min(minSize, 24);
   let size = uppercase ? Math.round(startSize * 0.88) : startSize;
-  ctx.font = `800 ${size}px ${fontFamily}`;
+  ctx.font = `${fontWeight} ${size}px ${fontFamily}`;
   let res = wrapTextInfo(ctx, raw, maxW, maxLines);
   while (size > floorSize && (res.truncated || res.lines.some(l => ctx.measureText(l).width > maxW))) {
     size -= 4;
-    ctx.font = `800 ${size}px ${fontFamily}`;
+    ctx.font = `${fontWeight} ${size}px ${fontFamily}`;
     res = wrapTextInfo(ctx, raw, maxW, maxLines);
   }
   if (res.truncated) {
@@ -1304,18 +1304,26 @@ function drawImmersivePhotoSlide(ctx, slide, preloadedImg, layout, T, fontCfg, s
   // Image pleine page (0, 0, W, H)
   drawCoverImage(ctx, preloadedImg, 0, 0, W, H, 0, layout.focal);
 
-  // Voile de lisibilité (scrim) en surimpression pour garantir le contraste haut & bas
+  // Voile de lisibilité (scrim) orienté sur la zone texte (opposée au point focal) et renforcé si sujet centré
   const scrim = ctx.createLinearGradient(0, 0, 0, H);
-  scrim.addColorStop(0, 'rgba(11,11,10,0.42)');
-  scrim.addColorStop(0.32, 'rgba(11,11,10,0.12)');
-  scrim.addColorStop(0.54, 'rgba(11,11,10,0.68)');
-  scrim.addColorStop(1, 'rgba(11,11,10,0.94)');
+  const strong = !!layout.strongScrim;
+  if (layout.textZone === 'top') {
+    scrim.addColorStop(0, strong ? 'rgba(11,11,10,0.96)' : 'rgba(11,11,10,0.88)');
+    scrim.addColorStop(0.42, strong ? 'rgba(11,11,10,0.78)' : 'rgba(11,11,10,0.52)');
+    scrim.addColorStop(0.68, 'rgba(11,11,10,0.14)');
+    scrim.addColorStop(1, 'rgba(11,11,10,0.36)');
+  } else {
+    scrim.addColorStop(0, 'rgba(11,11,10,0.42)');
+    scrim.addColorStop(0.32, 'rgba(11,11,10,0.12)');
+    scrim.addColorStop(0.52, strong ? 'rgba(11,11,10,0.84)' : 'rgba(11,11,10,0.68)');
+    scrim.addColorStop(1, strong ? 'rgba(11,11,10,0.97)' : 'rgba(11,11,10,0.94)');
+  }
   ctx.fillStyle = scrim;
   ctx.fillRect(0, 0, W, H);
 
   drawHeaderBar(ctx, slide, meta, T, styleId, W, M, index, total, true);
 
-  // Texte en surimpression en bas (dans layout.textBox)
+  // Texte en surimpression dans la zone calme (layout.textBox)
   const isLongTitle = String(slide.title || '').trim().length > 60;
   const maxW = tb.w;
   ctx.strokeStyle = T.accent;
@@ -1325,7 +1333,7 @@ function drawImmersivePhotoSlide(ctx, slide, preloadedImg, layout, T, fontCfg, s
   ctx.lineTo(tb.x + 56, tb.y - 18.5);
   ctx.stroke();
 
-  const ft = fitTitle(ctx, slide.title || '', maxW, isLongTitle ? 4 : 3, layout.titleSize, 26, fontCfg.titleFont, fontCfg.uppercase);
+  const ft = fitTitle(ctx, slide.title || '', maxW, isLongTitle ? 4 : 3, layout.titleSize, 26, fontCfg.titleFont, fontCfg.uppercase, weight);
   ctx.fillStyle = '#ece8e1';
   ctx.font = `${weight} ${ft.size}px ${fontCfg.titleFont}`;
   const titleStartY = tb.y + ft.size;
@@ -1591,8 +1599,10 @@ export async function renderSlideToCanvas(canvas, slide, index, total, meta = {}
     }
 
     const leftW = layout.textBox.w;
+    const titleWeight = fontCfg.titleWeight || (T.isExec ? 400 : 800);
     ctx.fillStyle = T.ink;
-    const ft = fitTitle(ctx, slide.title || '', leftW, isLongTitle ? 4 : 3, layout.titleSize, 32, fontCfg.titleFont, fontCfg.uppercase);
+    const ft = fitTitle(ctx, slide.title || '', leftW, isLongTitle ? 4 : 3, layout.titleSize, 32, fontCfg.titleFont, fontCfg.uppercase, titleWeight);
+    ctx.font = `${titleWeight} ${ft.size}px ${fontCfg.titleFont}`;
     ft.lines.forEach((l, i) => ctx.fillText(l, M, 188 + i * (ft.size * layout.lineHeight), leftW));
     const titleBottom = 188 + ft.lines.length * (ft.size * layout.lineHeight);
 
@@ -1649,8 +1659,10 @@ export async function renderSlideToCanvas(canvas, slide, index, total, meta = {}
   }
 
   // 4:5 LinkedIn Carousel layout
+  const titleWeight45 = fontCfg.titleWeight || (T.isExec ? 400 : 800);
   ctx.fillStyle = T.ink;
-  const ft = fitTitle(ctx, slide.title || '', W - M * 2, isLongTitle ? 3 : 2, layout.titleSize, 26, fontCfg.titleFont, fontCfg.uppercase);
+  const ft = fitTitle(ctx, slide.title || '', W - M * 2, isLongTitle ? 3 : 2, layout.titleSize, 26, fontCfg.titleFont, fontCfg.uppercase, titleWeight45);
+  ctx.font = `${titleWeight45} ${ft.size}px ${fontCfg.titleFont}`;
   ctx.textAlign = titleAlign;
   const tx = titleAlign === 'center' ? W / 2 : M;
   ft.lines.forEach((l, i) => ctx.fillText(l, tx, 162 + i * (ft.size * layout.lineHeight), W - M * 2));

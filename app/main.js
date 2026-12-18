@@ -578,7 +578,8 @@ async function generateAllMissingImages() {
           for (let attempt = 0; attempt < 3; attempt++) {
             imgData = await generateImageWithGemini(curPrompt, genAbort.signal, ratio);
             check = await verifyImageWithGemini(imgData, s.analysis?.keyMessage || s.title, genAbort.signal);
-            if (!check || check.score >= 7 || !check.correctedPrompt) break;
+            const rejected = check && (check.hasBrand || check.hasChild || check.contradictsText || check.score < 7);
+            if (!rejected || !check?.correctedPrompt) break;
             curPrompt = check.correctedPrompt;
           }
           if (deckVersion !== myDeckVersion || state.slides[i] !== s) break;

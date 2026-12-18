@@ -488,7 +488,7 @@ export async function verifyImageWithGemini(imageDataUrl, slideText, signal = nu
       body: JSON.stringify({
         contents: [{
           parts: [
-            { text: `Évalue l'adéquation entre cette image et le texte de slide : "${String(slideText || '').slice(0, 180)}". Réponds UNIQUEMENT en JSON : {"score":0-10,"reason":"...","correctedPrompt":"prompt EN amélioré si score<7","focal":{"fx":0.5,"fy":0.4}}` },
+            { text: `Évalue l'adéquation entre cette image et le texte de slide : "${String(slideText || '').slice(0, 180)}". Vérifie aussi : marque ou logo visible ? enfant visible ? le sens de l'image contredit-il le texte ? Réponds UNIQUEMENT en JSON : {"score":0-10,"hasBrand":false,"hasChild":false,"contradictsText":false,"reason":"...","correctedPrompt":"prompt EN amélioré si rejeté","focal":{"fx":0.5,"fy":0.4}}` },
             { inlineData: { mimeType: m[1], data: m[2] } }
           ]
         }],
@@ -506,6 +506,9 @@ export async function verifyImageWithGemini(imageDataUrl, slideText, signal = nu
     if (!Number.isFinite(score)) return null;
     return {
       score,
+      hasBrand: !!parsed.hasBrand,
+      hasChild: !!parsed.hasChild,
+      contradictsText: !!parsed.contradictsText,
       reason: String(parsed.reason || ''),
       correctedPrompt: String(parsed.correctedPrompt || ''),
       focal: parsed.focal && typeof parsed.focal.fx === 'number' && typeof parsed.focal.fy === 'number'

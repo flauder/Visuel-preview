@@ -1,4 +1,20 @@
 {
+  "_brands": [
+    "audi", "bmw", "mercedes", "mercedes-benz", "porsche", "ferrari", "lamborghini", "tesla",
+    "toyota", "honda", "ford", "chevrolet", "volkswagen", "renault", "peugeot", "citroen",
+    "volvo", "nissan", "hyundai", "kia", "mazda", "subaru", "jaguar", "maserati", "bugatti",
+    "bentley", "cadillac", "lexus", "alfa romeo", "fiat", "opel", "skoda", "dacia",
+    "mini cooper", "jeep", "dodge", "chrysler", "suzuki", "mitsubishi", "land rover",
+    "range rover", "rolls royce", "aston martin", "mclaren",
+    "apple", "iphone", "ipad", "macbook", "google", "microsoft", "amazon", "samsung", "sony",
+    "intel", "nvidia", "meta", "facebook", "instagram", "tiktok", "twitter", "huawei", "xiaomi",
+    "dell", "lenovo", "asus", "acer", "nintendo", "playstation", "xbox", "canon", "nikon",
+    "gopro", "dyson", "bosch", "siemens", "philips", "roomba", "irobot",
+    "nike", "adidas", "puma", "reebok", "coca cola", "coca-cola", "pepsi", "starbucks",
+    "mcdonalds", "burger king", "kfc", "nestle", "danone", "lvmh", "louis vuitton", "gucci",
+    "chanel", "hermes", "rolex", "omega", "ikea", "zara", "uniqlo", "red bull", "heineken",
+    "nespresso", "lego", "disney"
+  ],
   "robot aspirateur": "robot vacuum cleaner",
   "robot laveur": "robot vacuum cleaner",
   "aspirateur": "vacuum cleaner",

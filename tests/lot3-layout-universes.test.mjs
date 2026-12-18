@@ -201,3 +201,54 @@ test('Section 9: Exécutif sobre supprime tous les arrondis et tout aplat champa
   }
 });
 
+test('Slide 7/8 (Point 3): texte placé à l’opposé du point focal (haut si focal en bas, bas sinon) + voile renforcé si sujet centré', () => {
+  const bottomSubject = computeSlideLayout({ kind: 'photo', title: 'Les limites.', layout: { focal: { fx: 0.5, fy: 0.72 }, chosenBy: 'auto' } }, '4:5', 'executif');
+  assert.equal(bottomSubject.textZone, 'top');
+  assert.ok(bottomSubject.textBox.y < 200, `Texte doit être en haut quand le sujet est en bas, reçu y=${bottomSubject.textBox.y}`);
+
+  const topSubject = computeSlideLayout({ kind: 'photo', title: 'Les limites.', layout: { focal: { fx: 0.5, fy: 0.25 }, chosenBy: 'auto' } }, '4:5', 'executif');
+  assert.equal(topSubject.textZone, 'bottom');
+  assert.ok(topSubject.textBox.y > 650, `Texte doit être en bas quand le sujet est en haut, reçu y=${topSubject.textBox.y}`);
+  assert.equal(topSubject.strongScrim, false);
+
+  const centerSubject = computeSlideLayout({ kind: 'photo', title: 'Les limites.', layout: { focal: { fx: 0.5, fy: 0.5 }, chosenBy: 'auto' } }, '4:5', 'executif');
+  assert.equal(centerSubject.strongScrim, true, 'Voile renforcé obligatoire quand le sujet est centré');
+});
+
+test('Slide 7/8 (Point 4): Exécutif sobre utilise strictement Instrument Serif 400 (jamais 800) et accent #b9a27a (jamais orange)', async () => {
+  const { parseBrief } = await import('../app/engine/semantic.js');
+  assert.equal(parseBrief('Direction artistique : éditorial\nPage 1 — Test').params.universeId, 'executif');
+
+  const prevDoc = globalThis.document;
+  globalThis.document = { fonts: { ready: Promise.resolve() } };
+  const fontsUsed = [];
+  const colorsUsed = [];
+  const ctx = {
+    fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: 'left', globalAlpha: 1,
+    scale() {}, save() {}, restore() {}, fillRect() {}, strokeRect() {}, rect() {},
+    beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, arc() {}, clip() {}, drawImage() {}, setLineDash() {},
+    createLinearGradient: () => ({ addColorStop() {} }),
+    createRadialGradient: () => ({ addColorStop() {} }),
+    measureText: t => ({ width: String(t || '').length * 12 }),
+    fillText() { fontsUsed.push(this.font); colorsUsed.push(String(this.fillStyle).toLowerCase()); },
+    fill() {}, stroke() { colorsUsed.push(String(this.strokeStyle).toLowerCase()); }
+  };
+  try {
+    await renderSlideToCanvas({ width: 0, height: 0, getContext: () => ctx }, {
+      kind: 'split',
+      title: 'Les limites de l’autonomie',
+      leftCol: 'Avant | Manuel',
+      rightCol: 'Après | Contrôlé'
+    }, 6, 8, { format: '4:5', themeId: 'executif', universeId: 'executif', fontStyle: 'serif-exec', corners: 'sharp' });
+
+    const serifFonts = fontsUsed.filter(f => /Instrument Serif/i.test(f));
+    assert.ok(serifFonts.length > 0, 'Instrument Serif doit être utilisé pour le titre');
+    assert.ok(serifFonts.every(f => /\b400\b/.test(f) && !/\b[6789]00\b/.test(f)), `Instrument Serif doit être en graisse 400 uniquement, reçu: ${JSON.stringify(serifFonts)}`);
+    assert.ok(colorsUsed.includes('#b9a27a'), 'Accent champagne #b9a27a attendu');
+    assert.ok(!colorsUsed.includes('#c2410c') && !colorsUsed.includes('#d97706'), 'Aucun accent orange autorisé en Exécutif sobre');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+
