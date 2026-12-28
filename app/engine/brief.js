@@ -336,6 +336,8 @@ export function parseBrief(text) {
     }
 
     if (isDuplicateCaption(title, caption)) caption = '';
+    // Contenu repris après « Étiquette : » : la légende devient une phrase autonome (majuscule initiale).
+    if (caption && /^\p{Ll}/u.test(caption)) caption = caption.charAt(0).toLocaleUpperCase('fr-FR') + caption.slice(1);
 
     return {
       num: p.num || idx + 1,

@@ -1,5 +1,5 @@
 /* Studio Editorial — assets locaux uniquement ; zéro API externe. */
-const VERSION='studio-editorial-v7.3';
+const VERSION='studio-editorial-v7.6';
 const CORE=[
  './',
  './index.html',
@@ -30,6 +30,10 @@ const CORE=[
  './app/animation.js',
  './app/brochure.js',
  './vendor/gifenc.esm.js',
+ './app/infographic.js',
+ './app/engine/icons.js',
+ './vendor/lucide-icons.esm.js',
+ './vendor/antv-infographic.esm.js',
  './studio-guide.html',
  './studio-guide.css',
  './studio-aurora.css',

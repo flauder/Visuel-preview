@@ -119,12 +119,18 @@ const meta = () => ({
   brandLogo: state.universeId === 'marque' ? (state.brandLogo || '') : ''
 });
 
+const statusTimers = {};
 function setStatus(id, msg, type = '') {
   const el = $(id);
   if (!el) return;
+  clearTimeout(statusTimers[id]);
   if (!msg) { el.classList.add('hidden'); el.textContent = ''; return; }
   el.textContent = msg;
   el.className = 'status-banner' + (type ? ' ' + type : '');
+  // Studio : le message s'efface de lui-même (sauf erreur), pour ne pas masquer la slide
+  if (id === 'stage3-status' && type !== 'err') {
+    statusTimers[id] = setTimeout(() => el.classList.add('hidden'), 6500);
+  }
 }
 
 function updateKeyBadge() {
@@ -137,7 +143,8 @@ function updateKeyBadge() {
 function updateVoiceToggle() {
   const b = $('btn-voice-out');
   b.setAttribute('aria-pressed', String(state.voiceReadout));
-  b.textContent = state.voiceReadout ? '🔊 Voix DA' : '🔇 Muet';
+  b.textContent = state.voiceReadout ? 'Voix du DA' : 'Voix coupée';
+  b.dataset.icon = state.voiceReadout ? 'volume-2' : 'volume-x';
 }
 
 function syncThemePills() {
@@ -181,12 +188,12 @@ function renderMissingBox(s) {
   if (!box || !actions || !s) return;
   const missing = [];
   if (isImageStale(s)) {
-    missing.push({ act: 'add-photo', label: '⚠ Image à mettre à jour' });
+    missing.push({ act: 'add-photo', label: 'Image à mettre à jour' });
   }
   if (!s.image && !NON_IMAGE_KINDS.includes(s.kind)) {
     missing.push({ act: 'add-photo', label: '+ Choisir une photo' });
-    missing.push({ act: 'to-radar', label: '+ Mettre un Radar' });
-    missing.push({ act: 'to-bar', label: '+ Mettre un Graphique' });
+    missing.push({ act: 'to-radar', label: '+ Mettre un radar' });
+    missing.push({ act: 'to-bar', label: '+ Mettre un graphique' });
   }
   if (!(s.caption || '').trim()) {
     missing.push({ act: 'add-caption', label: '+ Ajouter une conclusion' });
@@ -196,15 +203,15 @@ function renderMissingBox(s) {
   }
   if (missing.length) {
     box.classList.remove('complete');
-    title.textContent = `💡 ${missing.length} élément${missing.length > 1 ? 's' : ''} à ajouter sur cette slide :`;
+    title.textContent = `${missing.length} élément${missing.length > 1 ? 's' : ''} à compléter`;
     actions.innerHTML = missing.map(m => `<button type="button" class="shape-pill" data-missing="${m.act}">${escapeHtml(m.label)}</button>`).join('');
   } else {
     box.classList.add('complete');
-    title.textContent = '✓ Cette slide est complète — vous pouvez encore ajouter :';
+    title.textContent = 'Slide complète · variantes possibles';
     actions.innerHTML = `
-      <button type="button" class="shape-pill" data-missing="add-photo">🔄 Changer la photo</button>
-      <button type="button" class="shape-pill" data-missing="to-radar">🕸 Passer en Radar</button>
-      <button type="button" class="shape-pill" data-missing="to-bar">📊 Passer en Barres</button>
+      <button type="button" class="shape-pill" data-missing="add-photo">Changer la photo</button>
+      <button type="button" class="shape-pill" data-missing="to-radar">Passer en radar</button>
+      <button type="button" class="shape-pill" data-missing="to-bar">Passer en barres</button>
     `;
   }
 }
@@ -273,11 +280,11 @@ function saveLocal(immediate = false) {
     const snap = { ...state, generating: false, exporting: false, stopRequested: false };
     const res = await saveProjectState(snap);
     if (!res.ok) {
-      setSaveIndicator(`⚠ ${res.error || 'Sauvegarde locale indisponible'}`, true);
+      setSaveIndicator(res.error || 'Sauvegarde locale indisponible', true);
     } else if (res.stripped) {
-      setSaveIndicator('⚠ Projet sauvé sans les images (stockage saturé)', true);
+      setSaveIndicator('Projet sauvé sans les images (stockage saturé)', true);
     } else {
-      setSaveIndicator('✓ Sauvegardé localement', false);
+      setSaveIndicator('Enregistré dans ce navigateur', false);
     }
   };
   clearTimeout(saveTimer);
@@ -306,8 +313,8 @@ const briefDictation = createDictation({
   onState: listening => {
     $('btn-mic-brief').classList.toggle('listening', listening);
     $('btn-mic-brief').setAttribute('aria-pressed', String(listening));
-    $('mic-brief-title').textContent = listening ? 'Écoute en cours… touchez pour arrêter' : 'Dicter votre brief à la voix';
-    $('mic-brief-sub').textContent = listening ? 'Parlez naturellement, vos idées s’écrivent en direct.' : (isVoiceSupported() ? 'Gratuit · 100 % navigateur (Mobile & PC)' : 'Dictée non supportée par ce navigateur — saisissez au clavier.');
+    $('mic-brief-title').textContent = listening ? 'Écoute en cours… cliquez pour arrêter' : 'Dicter votre brief à la voix';
+    $('mic-brief-sub').textContent = listening ? 'Parlez naturellement, vos idées s’écrivent en direct.' : (isVoiceSupported() ? 'Gratuit · 100 % navigateur' : 'Dictée indisponible sur ce navigateur : saisissez au clavier.');
   },
   onTranscript: combined => {
     $('idea-input').value = combined;
@@ -320,7 +327,8 @@ const refineDictation = createDictation({
   continuous: false,
   onState: listening => {
     $('btn-mic-refine').classList.toggle('listening', listening);
-    $('btn-mic-refine').textContent = listening ? '⏹ Stop' : '🎙 Parler au DA';
+    $('btn-mic-refine').textContent = listening ? 'Arrêter' : 'Parler au DA';
+    $('btn-mic-refine').dataset.icon = listening ? 'square-stop' : 'mic';
   },
   onTranscript: (_combined, spoken) => {
     $('da-refine-input').value = spoken;
@@ -334,14 +342,15 @@ function resetCoachForSlide() {
   coachStart = coachDictation.isActive() ? Date.now() : 0;
   $('coach-transcript').textContent = coachDictation.isActive()
     ? 'Je vous écoute… présentez cette slide à voix haute.'
-    : 'Appuyez sur « Démarrer la répétition vocale » et présentez cette page.';
+    : 'Appuyez sur « Démarrer la répétition » et présentez cette page.';
 }
 
 const coachDictation = createDictation({
   continuous: true,
   onState: listening => {
     $('btn-coach-rec').classList.toggle('listening', listening);
-    $('btn-coach-rec').textContent = listening ? '⏹ Terminer l’essai' : '🎙 Démarrer la répétition vocale';
+    $('btn-coach-rec').textContent = listening ? 'Terminer l’essai' : 'Démarrer la répétition';
+    $('btn-coach-rec').dataset.icon = listening ? 'square-stop' : 'mic';
     if (!listening && coachTimer) {
       clearInterval(coachTimer);
       coachTimer = null;
@@ -374,7 +383,7 @@ function updateCoachMetrics() {
   $('kpi-box-wpm').className = 'kpi-box' + (res.wpm >= 115 && res.wpm <= 160 ? ' good' : res.wpm ? ' warn' : '');
   $('kpi-box-fillers').className = 'kpi-box' + (res.words && res.fillers === 0 ? ' good' : res.fillers > 2 ? ' warn' : '');
   if ($('kpi-box-score')) $('kpi-box-score').className = 'kpi-box' + (res.words ? (res.score >= 80 ? ' good' : res.score < 65 ? ' warn' : '') : '');
-  $('coach-tips').innerHTML = res.tips.map(t => `<li><b>•</b> ${escapeHtml(t)}</li>`).join('');
+  $('coach-tips').innerHTML = res.tips.map(t => `<li>${escapeHtml(t)}</li>`).join('');
   return res;
 }
 
@@ -404,6 +413,7 @@ function maybeAutoGenerateImages() {
 function goStep(n) {
   stopAllVoice();
   state.step = n;
+  document.body.dataset.step = String(n);
   [1, 2, 3, 4].forEach(i => {
     $('stage-' + i).classList.toggle('hidden', i !== n);
     document.querySelectorAll(`[data-step="${i}"]`).forEach(b => b.classList.toggle('active', i === n));
@@ -413,7 +423,7 @@ function goStep(n) {
   if (n === 2) renderStoryboard();
   if (n === 3) { renderStudio(true).then(() => maybeAutoGenerateImages()); }
   if (n === 4) renderCoachView();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  window.scrollTo({ top: 0, behavior: n >= 3 ? 'auto' : 'smooth' });
 }
 
 /* ---------- DA Box & Storyboard ---------- */
@@ -428,21 +438,19 @@ function renderDaBox() {
   $('da-box').classList.remove('hidden');
   $('da-count').textContent = `${state.slides.length} page${state.slides.length > 1 ? 's' : ''} · ${state.format}`;
   $('da-summary').textContent = state.diagnostic.summary || '';
-  $('da-tips').innerHTML = (state.diagnostic.tips || []).map(t => `<li><b>•</b> ${escapeHtml(t)}</li>`).join('');
+  $('da-tips').innerHTML = (state.diagnostic.tips || []).map(t => `<li>${escapeHtml(t)}</li>`).join('');
 }
 
 function renderStoryboard() {
   $('sb-list').innerHTML = state.slides.map((s, i) => `
     <div class="sb-card" data-idx="${i}">
       <div class="sb-card-top">
-        <span class="sb-num">Page ${i + 1} / ${state.slides.length}</span>
-        <div class="row-6">
-          <select class="txt select-mini sb-kind" data-idx="${i}">
-            ${SLIDE_KINDS.map(k => `<option value="${k.id}" ${s.kind === k.id ? 'selected' : ''}>${escapeHtml(k.label)}</option>`).join('')}
-          </select>
-          <button type="button" class="btn btn-ghost btn-sm sb-del" data-idx="${i}" title="Supprimer">×</button>
-        </div>
+        <span class="sb-num">Page ${String(i + 1).padStart(2, '0')} / ${String(state.slides.length).padStart(2, '0')}${s.narrativeRole ? ` · ${escapeHtml(s.narrativeRole)}` : ''}</span>
+        <button type="button" class="btn btn-quiet btn-sm sb-del" data-idx="${i}" data-icon="x" title="Supprimer la page" aria-label="Supprimer la page ${i + 1}"></button>
       </div>
+      <select class="txt select-mini sb-kind" data-idx="${i}" aria-label="Forme de la page ${i + 1}">
+        ${SLIDE_KINDS.map(k => `<option value="${k.id}" ${s.kind === k.id ? 'selected' : ''}>${escapeHtml(k.label)}</option>`).join('')}
+      </select>
       <textarea class="txt sb-title" data-idx="${i}" rows="2" placeholder="Titre court">${escapeHtml(s.title)}</textarea>
       <textarea class="txt sb-caption" data-idx="${i}" rows="2" placeholder="Conclusion">${escapeHtml(s.caption || '')}</textarea>
       <div class="sb-meta">
@@ -622,7 +630,11 @@ async function renderStudio(rebuildThumbs = false) {
   const activeIdx = state.active;
   const s = state.slides[activeIdx];
   $('studio-frame').classList.toggle('wide', state.format === '16:9');
-  $('slide-counter').textContent = `${activeIdx + 1} / ${state.slides.length}`;
+  $('slide-counter').textContent = `${String(activeIdx + 1).padStart(2, '0')} / ${String(state.slides.length).padStart(2, '0')}`;
+  const projTitle = state.theme || String(state.slides[0]?.title || 'Sans titre').replace(/\n/g, ' ');
+  const cut = !!(state.idea && state.theme && state.idea.length > state.theme.length && state.idea.startsWith(state.theme));
+  $('studio-project-title').textContent = cut ? `${projTitle.trim()}…` : projTitle;
+  $('rail-count').textContent = String(state.slides.length);
   $('btn-prev').disabled = activeIdx <= 0;
   $('btn-next').disabled = activeIdx >= state.slides.length - 1;
 
@@ -918,11 +930,11 @@ updateKeyBadge();
 updateVoiceToggle();
 
 if (!isVoiceSupported()) {
-  $('mic-brief-sub').textContent = 'Dictée non supportée par ce navigateur — saisissez au clavier.';
+  $('mic-brief-sub').textContent = 'Dictée indisponible sur ce navigateur : saisissez au clavier.';
   $('btn-mic-brief').disabled = true;
   $('btn-mic-refine').disabled = true;
   $('btn-coach-rec').disabled = true;
-  $('btn-coach-rec').textContent = '🎙 Micro non supporté sur ce navigateur';
+  $('btn-coach-rec').textContent = 'Micro non disponible sur ce navigateur';
 }
 
 bindPills('pills-audience', v => {
@@ -1471,10 +1483,10 @@ async function runOpenverseSearch(fromSlide = false) {
   try {
     const items = await searchFreePhotosMulti(q, state.active);
     if (!items.length) {
-      $('ov-msg').textContent = 'Aucune photo réelle trouvée. Cliquez sur « ✨ Créer mon image IA » pour la générer sur mesure !';
+      $('ov-msg').textContent = 'Aucune photo réelle trouvée. Cliquez sur « Créer » pour générer l’image sur mesure.';
       return;
     }
-    $('ov-msg').textContent = `${items.length} photos réelles libres — pour créer exactement votre scène, cliquez sur « ✨ Créer mon image IA » :`;
+    $('ov-msg').textContent = `${items.length} photos réelles libres. Pour créer exactement votre scène, cliquez sur « Créer ».`;
     $('ov-grid').innerHTML = items.map(it => `
       <button type="button" class="ov-item" data-url="${escapeHtml(it.url)}" data-thumb="${escapeHtml(it.thumb)}" data-creator="${escapeHtml(it.creator || '')}" data-license="${escapeHtml(it.license || '')}" title="${escapeHtml(it.creator)} (${escapeHtml(it.license)})">
         <img src="${escapeHtml(it.thumb)}" alt="" loading="lazy">
@@ -1667,20 +1679,42 @@ $('btn-coach-rec').addEventListener('click', () => {
   }
 });
 
-// Desktop keyboard shortcuts
+// Raccourcis clavier PC
+function stepSlide(delta, absolute = null) {
+  if (!state.slides.length) return;
+  const next = absolute !== null ? absolute : state.active + delta;
+  if (next < 0 || next >= state.slides.length || next === state.active) return;
+  state.active = next;
+  clampActive();
+  if (state.step === 3) { hidePhotoPicker(); renderStudio(false); }
+  else { resetCoachForSlide(); renderCoachView(); }
+}
 document.addEventListener('keydown', e => {
-  if (e.target.closest('input,textarea,select')) return;
-  if ((state.step === 3 || state.step === 4) && e.key === 'ArrowRight' && state.active < state.slides.length - 1) {
-    state.active++;
-    clampActive();
-    if (state.step === 3) { hidePhotoPicker(); renderStudio(false); }
-    else { resetCoachForSlide(); renderCoachView(); }
-  } else if ((state.step === 3 || state.step === 4) && e.key === 'ArrowLeft' && state.active > 0) {
-    state.active--;
-    clampActive();
-    if (state.step === 3) { hidePhotoPicker(); renderStudio(false); }
-    else { resetCoachForSlide(); renderCoachView(); }
+  const mod = e.ctrlKey || e.metaKey;
+  const inField = !!e.target.closest('input,textarea,select');
+  if (state.step === 1 && mod && e.key === 'Enter' && e.target.id === 'idea-input') {
+    e.preventDefault(); $('btn-analyze').click(); return;
   }
+  if (state.step === 3) {
+    if (mod && e.key === 'Enter') {
+      e.preventDefault();
+      if ($('edit-command').value.trim()) runEditCommand(); else $('edit-command').focus();
+      return;
+    }
+    if ((mod && (e.key === 'k' || e.key === 'K')) || (!inField && e.key === '/')) {
+      e.preventDefault(); $('edit-command').focus(); $('edit-command').select(); return;
+    }
+    if (mod && e.shiftKey && (e.key === 'e' || e.key === 'E')) {
+      e.preventDefault(); $('btn-export-pdf').click(); return;
+    }
+    if (inField && e.key === 'Escape') { e.target.blur(); return; }
+  }
+  if (inField || e.altKey || mod) return;
+  if (state.step !== 3 && state.step !== 4) return;
+  if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); stepSlide(1); }
+  else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); stepSlide(-1); }
+  else if (e.key === 'Home') { e.preventDefault(); stepSlide(0, 0); }
+  else if (e.key === 'End') { e.preventDefault(); stepSlide(0, state.slides.length - 1); }
 });
 
 // PWA install prompt
@@ -2048,3 +2082,80 @@ $('btn-brand-clear')?.addEventListener('click', () => {
   document.querySelector('#universe-cards [data-universe="executif"]')?.click();
 });
 if (state.brandPalette) $('btn-brand-clear')?.classList.remove('hidden');
+
+
+/* =================== Interface PC : états de chargement, panneau, accueil =================== */
+// États « occupé » : cadre de la slide et miniatures en cours de génération, export en cours.
+function syncBusyUI() {
+  const cur = state.slides[state.active];
+  $('studio-frame')?.classList.toggle('is-loading', !!cur?.loading);
+  const thumbs = $('thumbs')?.children || [];
+  for (let i = 0; i < thumbs.length; i++) thumbs[i].classList.toggle('is-loading', !!state.slides[i]?.loading);
+  document.body.classList.toggle('is-generating', !!state.generating);
+  document.body.classList.toggle('is-exporting', !!state.exporting);
+}
+setInterval(syncBusyUI, 200);
+
+$('stage3-status')?.addEventListener('click', () => $('stage3-status').classList.add('hidden'));
+
+// Panneau d'outils : onglets = ancres vers les sections, onglet actif suivant le défilement.
+(() => {
+  const tabs = $('insp-tabs');
+  const scroller = $('insp-scroll');
+  if (!tabs || !scroller) return;
+  const setActive = id => tabs.querySelectorAll('.insp-tab').forEach(t => {
+    const on = t.dataset.target === id;
+    t.classList.toggle('active', on);
+    t.setAttribute('aria-selected', String(on));
+  });
+  tabs.addEventListener('click', e => {
+    const t = e.target.closest('.insp-tab');
+    const sec = t && $(t.dataset.target);
+    if (!sec) return;
+    setActive(t.dataset.target);
+    scroller.scrollTo({ top: sec.offsetTop - scroller.offsetTop, behavior: 'smooth' });
+  });
+  let raf = 0;
+  scroller.addEventListener('scroll', () => {
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(() => {
+      const secs = [...scroller.querySelectorAll('.insp-sec')];
+      const y = scroller.scrollTop + 40;
+      let cur = secs[0]?.id;
+      for (const sec of secs) if (sec.offsetTop - scroller.offsetTop <= y) cur = sec.id;
+      if (cur) setActive(cur);
+    });
+  });
+})();
+
+// Accueil : exemples cliquables
+$('brief-examples')?.addEventListener('click', e => {
+  const b = e.target.closest('[data-example]');
+  if (!b) return;
+  const el = $('idea-input');
+  el.value = b.dataset.example;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.focus();
+  el.setSelectionRange(el.value.length, el.value.length);
+});
+
+// Accueil : trois slides rendues par le vrai moteur (univers Exécutif sobre, sans photo)
+async function renderHeroShowcase() {
+  const box = $('hero-showcase');
+  if (!box || box.childElementCount) return;
+  const deck = [
+    { kind: 'typo', title: 'Un chatbot répond.\nUn agent agit.', caption: 'Comment fonctionne un agent IA, expliqué en sept pages.', narrativeRole: 'Accroche' },
+    { kind: 'pillars', title: 'Un agent ne répond pas. Il agit.', caption: 'Quatre capacités qui changent la nature du travail.', pillars: ['Percevoir | Lit le contexte et les données', 'Planifier | Découpe l’objectif en étapes', 'Agir | Exécute dans vos outils', 'Apprendre | Mesure et ajuste'] },
+    { kind: 'metrics', title: 'Ce que ça vous rapporte.', caption: 'Trente minutes gagnées chaque jour sur les e-mails.', leftCol: '45 min | Sans agent', rightCol: '15 min | Avec agent' }
+  ];
+  const m = { format: '4:5', author: 'Studio Exécutif', theme: 'Agents IA', tagline: '', universeId: 'executif', themeId: 'executif', visualStyle: 'editorial', fontStyle: 'serif-exec', bgTexture: 'solid', corners: 'sharp', titleAlign: 'left', scale: 0.5 };
+  const order = [0, 1, 2];
+  for (const i of order) {
+    const c = document.createElement('canvas');
+    c.className = `sc-${i + 1}`;
+    try { await renderSlideToCanvas(c, deck[i], i, 7, m); } catch { continue; }
+    box.append(c);
+    setTimeout(() => c.classList.add('in'), 80 + i * 160);
+  }
+}
+setTimeout(() => { renderHeroShowcase().catch(() => {}); }, 120);

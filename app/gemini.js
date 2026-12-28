@@ -783,6 +783,8 @@ export function generateLocalStoryboard({ idea, audience = 'Dirigeants', objecti
       if (colonIdx > 3 && colonIdx < 60 && txt.length > colonIdx + 4) {
         sTitle = txt.slice(0, colonIdx).trim();
         sCaption = txt.slice(colonIdx + 1).trim();
+        // « Exemple : un boulanger… » → la légende est une phrase autonome (majuscule initiale).
+        if (/^\p{Ll}/u.test(sCaption)) sCaption = sCaption.charAt(0).toLocaleUpperCase('fr-FR') + sCaption.slice(1);
       }
       if (isDuplicateCaption(sTitle, sCaption)) sCaption = '';
       rawSlides.push({

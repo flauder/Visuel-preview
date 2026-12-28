@@ -7,6 +7,8 @@ export const ANIMATION_PRESETS = [
   { id: 'zoom', label: 'Zoom lent' }
 ];
 
+const STATIC_LABEL_KINDS = new Set(['cycle', 'timeline']);
+
 export const easeOutCubic = t => 1 - (1 - Math.min(1, Math.max(0, t))) ** 3;
 export const easeInOut = t => { const x = Math.min(1, Math.max(0, t)); return x < 0.5 ? 2 * x * x : 1 - ((-2 * x + 2) ** 2) / 2; };
 
@@ -37,7 +39,9 @@ export function slideAtCount(slide = {}, t = 1) {
   for (const k of ['title', 'caption', 'leftCol', 'rightCol', 'quote', 'chartData']) {
     if (typeof out[k] === 'string') out[k] = countUpText(out[k], t);
   }
-  if (Array.isArray(out.pillars)) out.pillars = out.pillars.map(p => countUpText(p, t));
+  // Cycle et frise sont rendus par AntV (un rendu SVG par texte distinct) : leurs étiquettes restent
+  // fixes, sinon chaque palier du comptage relancerait un rendu complet et viderait le cache.
+  if (Array.isArray(out.pillars) && !STATIC_LABEL_KINDS.has(out.kind)) out.pillars = out.pillars.map(p => countUpText(p, t));
   return out;
 }
 
