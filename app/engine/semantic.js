@@ -429,6 +429,8 @@ export function extractEnumerationItems(text) {
     ? byLine
     : cleaned.split(/\s*,\s*|\s+et\s+/i).map(s => s.trim()).filter(Boolean);
   if (items.length < 3 || items.length > 4) return [];
+  // Une phrase qui commence par une subordonnée (« Comme un robot aspirateur, un agent reçoit… ») n'est pas une liste
+  if (/^(comme|si|quand|lorsque|parce|car|alors|puis|ainsi|pour|afin|grace|avec|sans|en|des|dès|depuis)\b/i.test(items[0])) return [];
   // Chaque élément doit être un syntagme de 2 à 12 mots (pas une phrase complexe multi-propositions)
   const valid = items.every(it => {
     const wc = it.split(/\s+/).filter(Boolean).length;

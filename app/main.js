@@ -390,6 +390,17 @@ async function renderCoachView() {
   updateCoachMetrics();
 }
 
+let autoGenDeck = -1;
+function maybeAutoGenerateImages() {
+  if (state.generating || !state.slides.length) return;
+  const missing = state.slides.some(s => !s.image && !NON_IMAGE_KINDS.includes(s.kind) && s.imageMeta?.chosenBy !== 'user');
+  if (!missing) return;
+  if (autoGenDeck === deckVersion) return;
+  autoGenDeck = deckVersion;
+  if (!hasAnyAiKey()) setStatus('stage3-status', 'Recherche d’images libres en cours. Pour des images créées sur mesure, ajoutez votre clé Gemini (bouton « Clés IA »).', '');
+  generateAllMissingImages();
+}
+
 function goStep(n) {
   stopAllVoice();
   state.step = n;
@@ -400,7 +411,7 @@ function goStep(n) {
   const hasSlides = state.slides.length > 0;
   document.querySelectorAll('[data-step="2"],[data-step="3"],[data-step="4"]').forEach(b => { b.disabled = !hasSlides; });
   if (n === 2) renderStoryboard();
-  if (n === 3) renderStudio(true);
+  if (n === 3) { renderStudio(true).then(() => maybeAutoGenerateImages()); }
   if (n === 4) renderCoachView();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }

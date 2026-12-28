@@ -95,3 +95,9 @@ test('Actions Gemini : validation stricte (types, bornes, types de slide)', () =
   assert.deepEqual(sanitizeActions([{ type: 'deleteSlide', slide: 1 }], 1), []);
   assert.deepEqual(sanitizeActions('pas un tableau', 3), []);
 });
+
+import { extractEnumerationItems } from '../app/engine/semantic.js';
+test('Énumération : une phrase avec subordonnée n’est pas une liste de piliers', () => {
+  assert.deepEqual(extractEnumerationItems('Comme un robot aspirateur, un agent reçoit une mission, observe son environnement et adapte ses actions.'), []);
+  assert.equal(extractEnumerationItems('Moins de tâches répétitives, décisions mieux documentées, temps disponible pour les clients.').length, 3);
+});
