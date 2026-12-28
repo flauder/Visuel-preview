@@ -958,7 +958,7 @@ function drawAttributionFooter(ctx, slide, T, W, H, M) {
   if (!m || !slide.image) return;
   const lic = String(m.license || '').toUpperCase();
   if (!lic || lic === 'PERSONNEL' || lic === 'IA' || lic === 'CC0' || lic === 'PDM') return;
-  const credit = [m.creator ? `Photo : ${m.creator}` : 'Photo libre', lic].filter(Boolean).join(' · ');
+  const credit = [m.creator ? `Photo : ${m.creator}` : 'Photo libre', lic === 'PEXELS' ? 'Pexels' : lic].filter(Boolean).join(' · ');
   ctx.save();
   ctx.fillStyle = T.secondary || T.muted;
   ctx.font = '500 15px Inter, sans-serif';

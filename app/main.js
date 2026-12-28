@@ -2,7 +2,7 @@
 
 import { isVoiceSupported, createDictation, speak, stopSpeaking, detectVoiceCommand } from './voice.js';
 import { generatePostWithGemini, interpretEditWithGemini } from './gemini.js';
-import { getGeminiKey, setGeminiKey, analyzeWithDA, generateLocalStoryboard, generateImageWithGemini, verifyImageWithGemini, generateFreeImagePollinations, searchFreePhotosMulti, urlToSafeDataUrl, STYLE_PROMPTS } from './gemini.js';
+import { getGeminiKey, setGeminiKey, getPexelsKey, setPexelsKey, setPexelsOrientation, analyzeWithDA, generateLocalStoryboard, generateImageWithGemini, verifyImageWithGemini, generateFreeImagePollinations, searchFreePhotosMulti, urlToSafeDataUrl, STYLE_PROMPTS } from './gemini.js';
 import { renderSlideToCanvas, clearImgCache, THEMES, VISUAL_STYLES, FONT_STYLES, BG_TEXTURES, CORNER_STYLES, SLIDE_KINDS, getDefaultChartData } from './renderer.js';
 import { analyzePitch } from './coach.js';
 import { exportPdf, exportPptx, exportPng, exportJson } from './exports.js';
@@ -685,6 +685,16 @@ function hasAnyAiKey() {
   return !!(getGeminiKey() || getOpenAIKey());
 }
 
+/* Source d'images : la banque d'abord ; l'utilisateur passe en images Gemini s'il n'est pas satisfait */
+const SOURCE_KEY = 'studio.imageSource';
+function getImageSource() { try { return localStorage.getItem(SOURCE_KEY) === 'ia' ? 'ia' : 'banque'; } catch { return 'banque'; } }
+function setImageSource(v) { try { localStorage.setItem(SOURCE_KEY, v === 'ia' ? 'ia' : 'banque'); } catch { /* ignoré */ } updateSourceToggle(); }
+function updateSourceToggle() {
+  const b = $('btn-source-toggle');
+  if (!b) return;
+  b.textContent = getImageSource() === 'ia' ? 'Revenir à la banque d’images' : 'Passer en images Gemini';
+}
+
 function imageProviderImpl(slide, concept, bible) {
   return {
     gemini: (p, r, sig) => generateImageWithGemini(p, sig, r),
@@ -705,8 +715,9 @@ async function generateAllMissingImages() {
       : 'Ce style ne contient que des pages texte et schémas. Choisissez « Direction 1 — Métaphore » ou « Direction 2 — Réel » pour avoir des photos, ou dites « passe la slide 2 en photo » dans la barre de retouche.', withImg ? 'ok' : 'err');
     return;
   }
-  const useAI = hasAnyAiKey();
-  const providerLabel = useAI ? 'Images IA sur mesure' : 'Photothèque libre (sans clé)';
+  const useAI = hasAnyAiKey() && getImageSource() === 'ia';
+  const providerLabel = useAI ? 'Images IA sur mesure' : (getPexelsKey() ? 'Banque d’images Pexels' : 'Banque d’images libres');
+  setPexelsOrientation(state.format);
   const bible = currentStyleBible();
   const myDeckVersion = deckVersion;
 
@@ -779,6 +790,8 @@ async function generateAllMissingImages() {
             sel = await selectBestImage(activeConcept || { visualQuery: s.analysis?.visualQuery || '' }, s.analysis || {}, layout, {
               fetchCandidates: q => searchFreePhotosMulti(q, 0, genAbort.signal),
               downloadSafe: (u, t) => urlToSafeDataUrl(u, t, genAbort.signal),
+              // Avec une clé Gemini, chaque photo de la banque est vérifiée par rapport au texte de la slide
+              verifyWithGemini: getGeminiKey() ? (d, t) => verifyImageWithGemini(d, t || s.title, genAbort.signal).catch(() => null) : null,
               usedUrls
             });
           } catch (err) {
@@ -789,12 +802,17 @@ async function generateAllMissingImages() {
           if (!sel.ok) {
             // Aucune photo libre pertinente ou réseau indisponible : on crée l'image avec l'IA gratuite,
             // sans jamais transformer la slide en page texte à l'insu de l'utilisateur.
-            $('gen-progress-text').textContent = `Création par l’IA gratuite (Page ${i + 1}) : environ 45 s par image…`;
+            const fallbackProviders = hasAnyAiKey()
+              ? planProviders({ hasGemini: !!getGeminiKey(), hasOpenAI: !!getOpenAIKey(), allowFree: true })
+              : ['pollinations'];
+            $('gen-progress-text').textContent = hasAnyAiKey()
+              ? `Aucune photo pertinente dans la banque (Page ${i + 1}) : création de l’image sur mesure…`
+              : `Aucune photo pertinente dans la banque (Page ${i + 1}) : création par l’IA gratuite, environ 45 s…`;
             try {
-              const out = await generateCustomImage({ prompt: buildSlideImagePrompt(s, activeConcept || {}, bible, { aspectRatio: ratioForSlide }), aspectRatio: ratioForSlide, signal: genAbort.signal, providers: ['pollinations'], impl: imageProviderImpl(s, activeConcept, bible) });
+              const out = await generateCustomImage({ prompt: buildSlideImagePrompt(s, activeConcept || {}, bible, { aspectRatio: ratioForSlide }), aspectRatio: ratioForSlide, signal: genAbort.signal, providers: fallbackProviders, impl: imageProviderImpl(s, activeConcept, bible) });
               if (deckVersion !== myDeckVersion || state.slides[i] !== s) break;
               s.image = await compressImageDataUrl(out.dataUrl);
-              s.imageMeta = { source: 'pollinations', styleBibleId: bible.id, textHash: hashSlideText(s), chosenBy: 'auto' };
+              s.imageMeta = { source: out.provider || 'pollinations', styleBibleId: bible.id, textHash: hashSlideText(s), chosenBy: 'auto' };
             } catch (err) {
               if (err?.name === 'AbortError') throw err;
               s.loading = false;
@@ -924,9 +942,27 @@ $('author-input').addEventListener('input', e => { state.author = e.target.value
 document.querySelectorAll('[data-step]').forEach(b => b.addEventListener('click', () => goStep(Number(b.dataset.step))));
 $('btn-voice-out').addEventListener('click', () => { state.voiceReadout = !state.voiceReadout; if (!state.voiceReadout) stopSpeaking(); updateVoiceToggle(); saveLocal(); });
 
+$('btn-source-toggle')?.addEventListener('click', async () => {
+  if (state.generating) return;
+  const toIa = getImageSource() !== 'ia';
+  if (toIa && !hasAnyAiKey()) {
+    setStatus('stage3-status', 'Ajoutez d’abord votre clé Gemini dans « Clés IA » pour passer en images sur mesure.', 'err');
+    return;
+  }
+  setImageSource(toIa ? 'ia' : 'banque');
+  // Remplace les images choisies automatiquement ; celles que vous avez choisies vous-même sont gardées
+  let n = 0;
+  state.slides.forEach(sl => { if (sl.image && sl.imageMeta?.chosenBy !== 'user') { sl.image = ''; sl.imageMeta = undefined; n++; } });
+  bumpDeckVersion();
+  await renderStudio(false);
+  if (n || state.slides.some(sl => !sl.image)) generateAllMissingImages();
+});
+updateSourceToggle();
+
 $('btn-key').addEventListener('click', () => {
   $('gemini-key-input').value = getGeminiKey();
   if ($('openai-key-input')) $('openai-key-input').value = getOpenAIKey();
+  if ($('pexels-key-input')) $('pexels-key-input').value = getPexelsKey();
   $('key-dialog').returnValue = '';
   $('key-dialog').showModal();
 });
@@ -940,6 +976,7 @@ $('btn-clear-key').addEventListener('click', () => {
   $('gemini-key-input').value = '';
   setGeminiKey('');
   if ($('openai-key-input')) { $('openai-key-input').value = ''; setOpenAIKey(''); }
+  if ($('pexels-key-input')) { $('pexels-key-input').value = ''; setPexelsKey(''); }
   updateKeyBadge();
   $('key-dialog').close('clear');
 });
@@ -947,6 +984,7 @@ $('key-dialog').addEventListener('close', () => {
   if ($('key-dialog').returnValue === 'save') {
     setGeminiKey($('gemini-key-input').value);
     if ($('openai-key-input')) setOpenAIKey($('openai-key-input').value);
+    if ($('pexels-key-input')) setPexelsKey($('pexels-key-input').value);
     updateKeyBadge();
   }
 });

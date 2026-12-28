@@ -13,7 +13,7 @@ const KEY_STORAGE = 'studio.geminiKey';
 const LEGACY_KEYS = ['studio.da.geminiKey', 'studio.v4.geminiKey', 'studio-executif-gemini-key'];
 const TEXT_MODEL = 'gemini-2.5-flash';
 export const IMAGE_MODELS = ['gemini-3.1-flash-image', 'gemini-3.1-flash-image-preview', 'gemini-2.5-flash-image'];
-const CORS_IMAGE_HOSTS = new Set(['api.openverse.org', 'upload.wikimedia.org', 'image.pollinations.ai']);
+const CORS_IMAGE_HOSTS = new Set(['images.pexels.com', 'api.openverse.org', 'upload.wikimedia.org', 'image.pollinations.ai']);
 
 function createLinkedAbort(ms, externalSignal) {
   const ctrl = new AbortController();
@@ -464,7 +464,59 @@ export async function searchWikimediaPhotos(query, signal = null) {
   }
 }
 
+
+/* Banque d'images Pexels (clé gratuite sur pexels.com/api, stockée dans ce navigateur) */
+const PEXELS_KEY = 'studio.pexelsKey';
+export function getPexelsKey() { try { return (localStorage.getItem(PEXELS_KEY) || '').trim(); } catch { return ''; } }
+export function setPexelsKey(v) { try { const k = String(v || '').trim(); if (k) localStorage.setItem(PEXELS_KEY, k); else localStorage.removeItem(PEXELS_KEY); } catch { /* stockage indisponible */ } }
+
+let pexelsOrientation = 'portrait';
+export function setPexelsOrientation(format) { pexelsOrientation = format === '16:9' ? 'landscape' : 'portrait'; }
+
+export async function searchPexelsPhotos(query, signal = null, orientation = pexelsOrientation) {
+  const key = getPexelsKey();
+  const q = String(query || '').trim().slice(0, 80);
+  if (!key || !q) return [];
+  const url = `https://api.pexels.com/v1/search?query=${encodeURIComponent(q)}&per_page=15&orientation=${orientation}`;
+  const linked = createLinkedAbort(12000, signal);
+  try {
+    const res = await fetch(url, { headers: { Authorization: key }, signal: linked.signal });
+    if (res.status === 401 || res.status === 403) throw new Error('Clé Pexels refusée : vérifiez-la dans « Clés IA ».');
+    if (res.status === 429) throw new Error('Quota Pexels atteint pour ce mois.');
+    if (!res.ok) throw new Error('Banque Pexels indisponible (' + res.status + ').');
+    const data = await res.json();
+    return (data?.photos || []).filter(p => p?.src).map(p => ({
+      source: 'pexels',
+      thumb: p.src.medium || p.src.large,
+      url: p.src.large2x || p.src.large || p.src.original,
+      sourceUrl: p.url || '',
+      title: String(p.alt || ''),
+      tags: String(p.alt || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2),
+      description: String(p.alt || ''),
+      width: Number(p.width || 0),
+      height: Number(p.height || 0),
+      creator: p.photographer || 'Pexels',
+      license: 'PEXELS'
+    }));
+  } catch (e) {
+    if (linked.isExternalAbort()) { const err = new Error('Recherche annulée.'); err.name = 'AbortError'; throw err; }
+    if (e?.name === 'AbortError') throw new Error('Délai dépassé sur Pexels.');
+    throw e;
+  } finally {
+    linked.cleanup();
+  }
+}
+
 async function queryBothPhotoAPIs(q, signal = null) {
+  // Banque principale : Pexels (si clé), meilleure qualité éditoriale ; Openverse et Wikimedia en secours
+  if (getPexelsKey()) {
+    try {
+      const px = await searchPexelsPhotos(q, signal);
+      if (px.length) return { items: px, allFailed: false, err: null };
+    } catch (e) {
+      if (e?.name === 'AbortError') throw e;
+    }
+  }
   const [ov, wm] = await Promise.allSettled([searchOpenversePhotos(q, signal), searchWikimediaPhotos(q, signal)]);
   const out = [];
   if (ov.status === 'fulfilled') out.push(...ov.value);
