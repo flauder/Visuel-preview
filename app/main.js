@@ -2,7 +2,7 @@
 
 import { isVoiceSupported, createDictation, speak, stopSpeaking, detectVoiceCommand } from './voice.js';
 import { generatePostWithGemini, interpretEditWithGemini } from './gemini.js';
-import { getGeminiKey, setGeminiKey, analyzeWithDA, generateImageWithGemini, verifyImageWithGemini, generateFreeImagePollinations, searchFreePhotosMulti, urlToSafeDataUrl, STYLE_PROMPTS } from './gemini.js';
+import { getGeminiKey, setGeminiKey, analyzeWithDA, generateLocalStoryboard, generateImageWithGemini, verifyImageWithGemini, generateFreeImagePollinations, searchFreePhotosMulti, urlToSafeDataUrl, STYLE_PROMPTS } from './gemini.js';
 import { renderSlideToCanvas, clearImgCache, THEMES, VISUAL_STYLES, FONT_STYLES, BG_TEXTURES, CORNER_STYLES, SLIDE_KINDS, getDefaultChartData } from './renderer.js';
 import { analyzePitch } from './coach.js';
 import { exportPdf, exportPptx, exportPng, exportJson } from './exports.js';
@@ -698,7 +698,13 @@ async function generateAllMissingImages() {
   const targets = state.slides
     .map((s, i) => ({ s, i }))
     .filter(({ s }) => !s.image && !NON_IMAGE_KINDS.includes(s.kind) && s.imageMeta?.chosenBy !== 'user');
-  if (!targets.length) { setStatus('stage3-status', 'Toutes les images sont déjà prêtes !', 'ok'); return; }
+  if (!targets.length) {
+    const withImg = state.slides.filter(s => s.image).length;
+    setStatus('stage3-status', withImg
+      ? 'Toutes les images sont déjà prêtes !'
+      : 'Ce style ne contient que des pages texte et schémas. Choisissez « Direction 1 — Métaphore » ou « Direction 2 — Réel » pour avoir des photos, ou dites « passe la slide 2 en photo » dans la barre de retouche.', withImg ? 'ok' : 'err');
+    return;
+  }
   const useAI = hasAnyAiKey();
   const providerLabel = useAI ? 'Images IA sur mesure' : 'Photothèque libre (sans clé)';
   const bible = currentStyleBible();
@@ -768,25 +774,38 @@ async function generateAllMissingImages() {
             chosenBy: 'auto'
           };
         } else {
-          const sel = await selectBestImage(activeConcept || { visualQuery: s.analysis?.visualQuery || '' }, s.analysis || {}, layout, {
-            fetchCandidates: q => searchFreePhotosMulti(q, 0, genAbort.signal),
-            downloadSafe: (u, t) => urlToSafeDataUrl(u, t, genAbort.signal),
-            usedUrls
-          });
+          let sel;
+          try {
+            sel = await selectBestImage(activeConcept || { visualQuery: s.analysis?.visualQuery || '' }, s.analysis || {}, layout, {
+              fetchCandidates: q => searchFreePhotosMulti(q, 0, genAbort.signal),
+              downloadSafe: (u, t) => urlToSafeDataUrl(u, t, genAbort.signal),
+              usedUrls
+            });
+          } catch (err) {
+            if (err?.name === 'AbortError') throw err;
+            sel = { ok: false };
+          }
           if (deckVersion !== myDeckVersion || state.slides[i] !== s) break;
-          if (!sel.ok && sel.fallbackConceptC) {
-            if (s.kind !== 'metrics') {
-              // EF-18.2: below 0.3 relevance threshold -> switch to Concept C (no photo)
-              s.kind = 'typo';
-              if (Array.isArray(s.concepts) && s.concepts[2]) {
-                s.conceptChosen = { index: 2, chosenBy: 'auto' };
-                s.why = s.concepts[2].why;
-              }
+          if (!sel.ok) {
+            // Aucune photo libre pertinente ou réseau indisponible : on crée l'image avec l'IA gratuite,
+            // sans jamais transformer la slide en page texte à l'insu de l'utilisateur.
+            $('gen-progress-text').textContent = `Création par l’IA gratuite (Page ${i + 1}) : environ 45 s par image…`;
+            try {
+              const out = await generateCustomImage({ prompt: buildSlideImagePrompt(s, activeConcept || {}, bible, { aspectRatio: ratioForSlide }), aspectRatio: ratioForSlide, signal: genAbort.signal, providers: ['pollinations'], impl: imageProviderImpl(s, activeConcept, bible) });
+              if (deckVersion !== myDeckVersion || state.slides[i] !== s) break;
+              s.image = await compressImageDataUrl(out.dataUrl);
+              s.imageMeta = { source: 'pollinations', styleBibleId: bible.id, textHash: hashSlideText(s), chosenBy: 'auto' };
+            } catch (err) {
+              if (err?.name === 'AbortError') throw err;
+              s.loading = false;
+              setStatus('stage3-status', `Page ${i + 1} : aucune image trouvée (${err.message}). Ajoutez votre clé Gemini dans « Clés IA » pour des images sur mesure.`, 'err');
+              if (state.active === i) await renderStudio(false);
+              await updateSingleThumb(i);
+              continue;
             }
             s.loading = false;
             done++;
-            setStatus('stage3-status', `Page ${i + 1} : ${sel.message}`, '');
-            if (state.active === i) await renderStudio(false);
+            if (state.active === i) await renderSlideToCanvas($('slide-canvas'), s, i, state.slides.length, meta());
             await updateSingleThumb(i);
             saveLocal(true);
             continue;
@@ -808,7 +827,8 @@ async function generateAllMissingImages() {
           setStatus('stage3-status', 'Génération arrêtée.', '');
           break;
         }
-        setStatus('stage3-status', `Page ${i + 1} : ${e.message}`, 'err');
+        const msg = /failed to fetch|networkerror|load failed/i.test(String(e.message)) ? 'réseau indisponible pour la recherche d’images' : e.message;
+        setStatus('stage3-status', `Page ${i + 1} : ${msg}`, 'err');
         if (/(401|403|429|billing|quota)/i.test(String(e.message))) break;
       }
     }
@@ -954,7 +974,7 @@ $('btn-analyze').addEventListener('click', async () => {
   $('btn-analyze').disabled = true;
   setStatus('stage1-status', getGeminiKey() ? 'Votre Directeur Artistique analyse votre idée…' : 'Analyse sémantique & 3 directions en cours…');
   try {
-    const res = await analyzeWithDA({
+    const daArgs = {
       idea,
       audience: effectiveAudience(),
       objective: state.objective,
@@ -962,7 +982,16 @@ $('btn-analyze').addEventListener('click', async () => {
       format: state.format,
       pageCount: state.pageCount,
       imageStyle: state.imageStyle
-    });
+    };
+    let res;
+    let fallbackNote = '';
+    try {
+      res = await analyzeWithDA(daArgs);
+    } catch (err) {
+      // Gemini indisponible (quota, réseau, erreur serveur) : le moteur local prend le relais au lieu de bloquer
+      res = await generateLocalStoryboard(daArgs);
+      fallbackNote = `Gemini n’a pas répondu (${err.message}) : plan créé par le moteur local.`;
+    }
     bumpDeckVersion();
     clearImgCache();
     // Appliquer les consignes détectées dans le brief (Public, Direction artistique, Format, Ton, Objectif, Pages, Auteur)
@@ -1007,7 +1036,7 @@ $('btn-analyze').addEventListener('click', async () => {
     }
     state.active = 0;
     saveLocal(true);
-    setStatus('stage1-status', '');
+    setStatus('stage1-status', fallbackNote);
     renderDaBox();
     $('da-box').scrollIntoView({ behavior: 'smooth', block: 'start' });
     if (state.diagnostic?.spokenReply) speak(state.diagnostic.spokenReply, state.voiceReadout);
