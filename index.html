@@ -226,6 +226,13 @@
           <div class="progress-bar"><div class="progress-fill" id="gen-progress-fill"></div></div>
         </div>
 
+        <div id="nokey-banner" class="nokey-banner hidden" role="note">
+          <span class="nokey-dot" aria-hidden="true"></span>
+          <p>Visuels éditoriaux dessinés sans clé. Pour des photos réelles, ajoutez une clé <strong>Pexels</strong> (gratuite) ou <strong>Gemini</strong>.</p>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-nokey-keys" data-icon="key">Clés IA</button>
+          <button type="button" class="btn btn-quiet btn-icon btn-sm" id="btn-nokey-close" data-icon="x" aria-label="Masquer ce message" title="Masquer"></button>
+        </div>
+
         <div class="stage-canvas">
           <div class="canvas-frame" id="studio-frame">
             <canvas id="slide-canvas" width="1080" height="1350"></canvas>
@@ -341,7 +348,7 @@
                 <label class="field-label" for="ov-query">Décrivez l’image souhaitée</label>
                 <div class="ov-search">
                   <input id="ov-query" class="txt" type="text" placeholder="Ex. une équipe autour d’une table, lumière du matin…">
-                  <button type="button" class="btn btn-ghost btn-sm" id="btn-free-ai" data-icon="sparkles">Créer</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-free-ai" data-icon="sparkles" title="IA gratuite sans clé : qualité limitée, environ 45 s">Créer</button>
                 </div>
               </div>
               <div class="shape-pills" id="preset-pills">

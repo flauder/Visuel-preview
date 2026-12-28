@@ -18,7 +18,7 @@ export const ICON_LEXICON = [
   ['wrench', ['outil', 'outils', 'logiciel', 'technique', 'maintenance', 'reparat']],
   ['workflow', ['process', 'processus', 'methode', 'flux', 'procedure', 'chaine', 'workflow', 'planifi', 'decoup']],
   ['zap', ['agir', 'action', 'actions', 'execut', 'rapid', 'vitesse', 'energie', 'instant', 'reactiv']],
-  ['shield-check', ['securit', 'control', 'conform', 'fiab', 'confiance', 'risque', 'garant', 'protec', 'preuve', 'regle', 'regles', 'gouvernance']],
+  ['shield-check', ['securit', 'control', 'conform', 'fiab', 'confiance', 'risque', 'garant', 'protec', 'preuve', 'regle', 'regles', 'gouvernance', 'limite', 'limites', 'vigilan']],
   ['users', ['client', 'clients', 'equipe', 'equipes', 'humain', 'humains', 'collabor', 'talent', 'partenaire', 'utilisateur', 'public', 'communaut', 'collectif']],
   ['user', ['personne', 'manager', 'individu', 'profil', 'vous', 'moi', 'dirigeant']],
   ['chart-column', ['mesur', 'resultat', 'kpi', 'chiffre', 'indicateur', 'analys', 'statist', 'reporting']],

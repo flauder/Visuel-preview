@@ -102,6 +102,37 @@ export function buildStyleBible(opts = {}) {
   };
 }
 
+// Personnes et métiers (texte replié sans accents) : seuls cas où un visage peut apparaître dans l'image.
+// Radical de 5 lettres ou plus = début de mot ; plus court = mot exact. Règle générale, aucun texte visé.
+export const PERSON_STEMS = [
+  'personne', 'personnes', 'humain', 'humains', 'homme', 'hommes', 'femme', 'femmes', 'gens', 'visage', 'portrait',
+  'client', 'clients', 'cliente', 'collaborat', 'collegue', 'salarie', 'employe', 'equipe', 'equipes', 'manager',
+  'dirigeant', 'patron', 'directeur', 'directrice', 'fondateur', 'fondatrice', 'entrepreneu', 'artisan', 'commercant',
+  'vendeur', 'vendeuse', 'conseiller', 'conseillere', 'technicien', 'ingenieur', 'medecin', 'infirmi', 'docteur',
+  'avocat', 'comptable', 'boulanger', 'boulangere', 'cuisinier', 'chef', 'serveur', 'serveuse', 'coiffeu', 'plombier',
+  'electricien', 'mecanicien', 'agriculteu', 'enseignant', 'professeur', 'formateur', 'formatrice', 'eleve', 'etudiant',
+  'recruteu', 'candidat', 'stagiaire', 'architecte', 'pharmacien', 'kine', 'developpeu', 'designer', 'consultant',
+  'patient', 'patients', 'utilisateur', 'utilisatrice', 'citoyen', 'habitant', 'parent', 'parents', 'famille', 'enfant'
+];
+
+function foldFr(text) {
+  return String(text || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/).filter(Boolean);
+}
+
+/** Le texte parle-t-il explicitement d'une personne ou d'un métier ? */
+export function mentionsPerson(text) {
+  const words = foldFr(text);
+  return words.some(w => PERSON_STEMS.some(st => (st.length >= 5 ? w.startsWith(st) : w === st)));
+}
+
+/** Interdits d'une slide : ceux de la bible + visages en gros plan si le texte ne parle pas d'une personne. */
+export function forbiddenForSlide(slide = {}, bible = {}) {
+  const text = [slide.title, slide.caption, slide.analysis?.keyMessage, slide.quote].filter(Boolean).join(' ');
+  const base = Array.isArray(bible.forbidden) ? bible.forbidden : [];
+  if (mentionsPerson(text)) return base.slice();
+  return [...base, 'no human faces', 'no close-up portraits of people', 'no person as the main subject'];
+}
+
 /** Mots du texte de la slide (pour vérifier qu'un chiffre dans l'image vient bien de l'utilisateur). */
 function slideNumbers(slide = {}) {
   const raw = [slide.title, slide.caption, slide.leftCol, slide.rightCol, slide.chartData, slide.quote].filter(Boolean).join(' ');
@@ -164,7 +195,7 @@ export function buildSlideImagePrompt(slide = {}, concept = {}, bible = buildSty
     textClause,
     bible.styleLine,
     'Keep a calm, empty area where a headline can be placed.',
-    `Avoid: ${bible.forbidden.join(', ')}.`
+    `Avoid: ${forbiddenForSlide(slide, bible).join(', ')}.`
   ].filter(Boolean).join(' ');
 }
 
@@ -263,7 +294,8 @@ export async function generateCustomImage({ prompt, aspectRatio = '16:9', signal
 export function buildCompactPrompt(slide = {}, concept = {}, bible = buildStyleBible()) {
   const scene = String(concept.scene || slide.visualMetaphor || slide.title || 'editorial still life').replace(/\s+/g, ' ').trim();
   const p = bible.palette || {};
-  const tail = `, ${describeColor(p.bg)} and ${describeColor(p.ink)} palette, ${describeColor(p.accent)} accents, ${bible.dark ? 'low-key light' : 'soft daylight'}, editorial photo, no text`;
+  const noFace = mentionsPerson([slide.title, slide.caption].filter(Boolean).join(' ')) ? '' : ', no faces';
+  const tail = `, ${describeColor(p.bg)} and ${describeColor(p.ink)} palette, ${describeColor(p.accent)} accents, ${bible.dark ? 'low-key light' : 'soft daylight'}, editorial photo, no text${noFace}`;
   const room = Math.max(60, 220 - tail.length);
   return (scene.length > room ? scene.slice(0, room).replace(/\s+\S*$/, '') : scene) + tail;
 }

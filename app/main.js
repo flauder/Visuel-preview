@@ -13,6 +13,7 @@ import { analyzeDeck } from './engine/narrative.js';
 import { preloadMetaphors, generateConceptsForDeck, buildThreeDirections } from './engine/creative.js';
 import { getUniverse, familyToKind, computeSlideLayout, resolvePalette } from './engine/layout.js';
 import { selectBestImage, isImageStale, computeAspectRatioForBox } from './engine/visual.js';
+import { planGenerativeVisuals, bankThreshold, fallbackStrategy } from './engine/genvisual.js';
 import { buildStyleBible, buildSlideImagePrompt, buildCompactPrompt, applyRefinement, planProviders, generateCustomImage, PROVIDER_LABELS } from './engine/imagegen.js';
 import { getOpenAIKey, setOpenAIKey, generateImageWithOpenAI } from './openai.js';
 import { buildLinkedInPost, validateGeminiPost } from './engine/post.js';
@@ -116,7 +117,9 @@ const meta = () => ({
   bgTexture: state.bgTexture,
   corners: state.corners,
   titleAlign: state.titleAlign,
-  brandLogo: state.universeId === 'marque' ? (state.brandLogo || '') : ''
+  brandLogo: state.universeId === 'marque' ? (state.brandLogo || '') : '',
+  // Visuels génératifs (sans photo) : icônes et motifs répartis sur tout le deck
+  genPlan: planGenerativeVisuals(state.slides)
 });
 
 const statusTimers = {};
@@ -138,6 +141,7 @@ function updateKeyBadge() {
   const o = !!getOpenAIKey();
   $('key-dot').classList.toggle('ok', g || o);
   $('key-label').textContent = g && o ? 'Gemini + OpenAI' : g ? 'Gemini prêt' : o ? 'OpenAI prêt' : 'Clés IA';
+  updateNoKeyBanner();
 }
 
 function updateVoiceToggle() {
@@ -406,7 +410,7 @@ function maybeAutoGenerateImages() {
   if (!missing) return;
   if (autoGenDeck === deckVersion) return;
   autoGenDeck = deckVersion;
-  if (!hasAnyAiKey()) setStatus('stage3-status', 'Recherche d’images libres en cours. Pour des images créées sur mesure, ajoutez votre clé Gemini (bouton « Clés IA »).', '');
+  if (!hasAnyAiKey()) setStatus('stage3-status', getPexelsKey() ? 'Recherche de photos Pexels en cours…' : 'Préparation des visuels éditoriaux…', '');
   generateAllMissingImages();
 }
 
@@ -624,6 +628,7 @@ async function switchDirection(idx) {
 }
 
 async function renderStudio(rebuildThumbs = false) {
+  updateNoKeyBanner();
   if (!state.slides.length) return;
   clampActive();
   const tok = ++studioRenderToken;
@@ -741,6 +746,8 @@ async function generateAllMissingImages() {
   setStatus('stage3-status', '');
 
   let done = 0;
+  let nPhotos = 0;
+  let nGenerative = 0;
   const usedUrls = new Set();
   for (const sl of state.slides) {
     if (sl?.imageMeta?.sourceUrl) usedUrls.add(sl.imageMeta.sourceUrl);
@@ -796,6 +803,7 @@ async function generateAllMissingImages() {
             textHash: hashSlideText(s),
             chosenBy: 'auto'
           };
+          nPhotos++;
         } else {
           let sel;
           try {
@@ -804,7 +812,9 @@ async function generateAllMissingImages() {
               downloadSafe: (u, t) => urlToSafeDataUrl(u, t, genAbort.signal),
               // Avec une clé Gemini, chaque photo de la banque est vérifiée par rapport au texte de la slide
               verifyWithGemini: getGeminiKey() ? (d, t) => verifyImageWithGemini(d, t || s.title, genAbort.signal).catch(() => null) : null,
-              usedUrls
+              usedUrls,
+              // Sans clé Pexels, les banques libres (Openverse, Wikimedia) ne sont gardées que si la photo est très pertinente
+              threshold: bankThreshold({ hasPexels: !!getPexelsKey() })
             });
           } catch (err) {
             if (err?.name === 'AbortError') throw err;
@@ -812,26 +822,29 @@ async function generateAllMissingImages() {
           }
           if (deckVersion !== myDeckVersion || state.slides[i] !== s) break;
           if (!sel.ok) {
-            // Aucune photo libre pertinente ou réseau indisponible : on crée l'image avec l'IA gratuite,
-            // sans jamais transformer la slide en page texte à l'insu de l'utilisateur.
-            const fallbackProviders = hasAnyAiKey()
-              ? planProviders({ hasGemini: !!getGeminiKey(), hasOpenAI: !!getOpenAIKey(), allowFree: true })
-              : ['pollinations'];
-            $('gen-progress-text').textContent = hasAnyAiKey()
-              ? `Aucune photo pertinente dans la banque (Page ${i + 1}) : création de l’image sur mesure…`
-              : `Aucune photo pertinente dans la banque (Page ${i + 1}) : création par l’IA gratuite, environ 45 s…`;
-            try {
-              const out = await generateCustomImage({ prompt: buildSlideImagePrompt(s, activeConcept || {}, bible, { aspectRatio: ratioForSlide }), aspectRatio: ratioForSlide, signal: genAbort.signal, providers: fallbackProviders, impl: imageProviderImpl(s, activeConcept, bible) });
-              if (deckVersion !== myDeckVersion || state.slides[i] !== s) break;
-              s.image = await compressImageDataUrl(out.dataUrl);
-              s.imageMeta = { source: out.provider || 'pollinations', styleBibleId: bible.id, textHash: hashSlideText(s), chosenBy: 'auto' };
-            } catch (err) {
-              if (err?.name === 'AbortError') throw err;
-              s.loading = false;
-              setStatus('stage3-status', `Page ${i + 1} : aucune image trouvée (${err.message}). Ajoutez votre clé Gemini dans « Clés IA » pour des images sur mesure.`, 'err');
-              if (state.active === i) await renderStudio(false);
-              await updateSingleThumb(i);
-              continue;
+            // Aucune photo pertinente ou réseau indisponible. Avec une clé IA : image sur mesure.
+            // Sans clé : visuel éditorial génératif dessiné (net, à la charte, lié au sens de la slide),
+            // jamais d'appel automatique à l'IA gratuite, dont la qualité est trop aléatoire.
+            let generated = false;
+            if (fallbackStrategy({ hasAiKey: hasAnyAiKey() }) === 'ai') {
+              $('gen-progress-text').textContent = `Aucune photo pertinente dans la banque (Page ${i + 1}) : création de l’image sur mesure…`;
+              try {
+                const fallbackProviders = planProviders({ hasGemini: !!getGeminiKey(), hasOpenAI: !!getOpenAIKey(), allowFree: false });
+                const out = await generateCustomImage({ prompt: buildSlideImagePrompt(s, activeConcept || {}, bible, { aspectRatio: ratioForSlide }), aspectRatio: ratioForSlide, signal: genAbort.signal, providers: fallbackProviders, impl: imageProviderImpl(s, activeConcept, bible) });
+                if (deckVersion !== myDeckVersion || state.slides[i] !== s) break;
+                s.image = await compressImageDataUrl(out.dataUrl);
+                s.imageMeta = { source: out.provider || 'gemini', styleBibleId: bible.id, textHash: hashSlideText(s), chosenBy: 'auto' };
+                generated = true;
+                nPhotos++;
+              } catch (err) {
+                if (err?.name === 'AbortError') throw err;
+                setStatus('stage3-status', `Page ${i + 1} : image sur mesure indisponible (${err.message}). Visuel génératif utilisé.`, 'err');
+              }
+            }
+            if (!generated) {
+              s.image = '';
+              s.imageMeta = { source: 'generative', creator: 'Studio', license: 'Personnel', sourceUrl: '', score: 1, verified: true, textHash: hashSlideText(s), chosenBy: 'auto' };
+              nGenerative++;
             }
             s.loading = false;
             done++;
@@ -842,6 +855,7 @@ async function generateAllMissingImages() {
           }
           s.image = await compressImageDataUrl(sel.dataUrl);
           s.imageMeta = { ...sel.imageMeta, textHash: hashSlideText(s) };
+          nPhotos++;
         }
         s.loading = false;
         done++;
@@ -870,7 +884,11 @@ async function generateAllMissingImages() {
     setTimeout(() => $('gen-progress-card').classList.add('hidden'), 800);
   }
   if (deckVersion === myDeckVersion && done === targets.length) {
-    setStatus('stage3-status', `${done} slides traitées (${providerLabel}) ! Votre support est prêt à exporter.`, 'ok');
+    const detail = nGenerative
+      ? (nPhotos ? `${nPhotos} photo${nPhotos > 1 ? 's' : ''}, ${nGenerative} visuel${nGenerative > 1 ? 's' : ''} génératif${nGenerative > 1 ? 's' : ''}` : 'visuels éditoriaux génératifs')
+      : providerLabel;
+    setStatus('stage3-status', `${done} slides traitées (${detail}) ! Votre support est prêt à exporter.`, 'ok');
+    updateNoKeyBanner();
     speak('Vos visuels sont prêts. Vous pouvez exporter en PDF ou répéter avec le Coach vocal.', state.voiceReadout);
   }
 }
@@ -970,6 +988,21 @@ $('btn-source-toggle')?.addEventListener('click', async () => {
   if (n || state.slides.some(sl => !sl.image)) generateAllMissingImages();
 });
 updateSourceToggle();
+
+/* Bandeau discret « sans clé » : propose Pexels (gratuit) ou Gemini pour des photos réelles. Jamais bloquant. */
+function updateNoKeyBanner() {
+  const el = $('nokey-banner');
+  if (!el) return;
+  let dismissed = false;
+  try { dismissed = localStorage.getItem('studio.nokeyBannerDismissed') === '1'; } catch { /* ignoré */ }
+  const noKey = !getPexelsKey() && !hasAnyAiKey();
+  el.classList.toggle('hidden', !noKey || dismissed || !state.slides.length);
+}
+$('btn-nokey-keys')?.addEventListener('click', () => $('btn-key').click());
+$('btn-nokey-close')?.addEventListener('click', () => {
+  try { localStorage.setItem('studio.nokeyBannerDismissed', '1'); } catch { /* ignoré */ }
+  updateNoKeyBanner();
+});
 
 $('btn-key').addEventListener('click', () => {
   $('gemini-key-input').value = getGeminiKey();
@@ -1390,7 +1423,7 @@ async function runFreeAiImage() {
   $('btn-free-4').disabled = true;
   targetSlide.loading = true;
   await renderSlideToCanvas($('slide-canvas'), targetSlide, targetIdx, state.slides.length, meta());
-  setStatus('stage3-status', `Création sur mesure de « ${prompt.slice(0, 48)} » (IA gratuite)…`);
+  setStatus('stage3-status', `Création de « ${prompt.slice(0, 48)} » par l’IA gratuite (qualité limitée, environ 45 s)…`);
   try {
     const seed = Math.floor(Math.random() * 999999);
     const imgData = await generateFreeImagePollinations(prompt, seed, state.imagePreset, 0);
@@ -1400,7 +1433,7 @@ async function runFreeAiImage() {
     if (state.active === targetIdx) await renderStudio(false);
     await updateSingleThumb(targetIdx);
     saveLocal(true);
-    setStatus('stage3-status', 'Image IA sur mesure générée !', 'ok');
+    setStatus('stage3-status', 'Image IA gratuite générée. Qualité limitée : pour des images nettes et fidèles, ajoutez une clé Gemini (« Clés IA »).', 'ok');
   } catch (e) {
     targetSlide.loading = false;
     if (state.active === targetIdx) await renderSlideToCanvas($('slide-canvas'), targetSlide, targetIdx, state.slides.length, meta());
@@ -1449,7 +1482,8 @@ async function regenerateSlideImage(instruction = '') {
     await updateSingleThumb(targetIdx);
     saveLocal(true);
     const fallbackNote = out.errors.length ? ` (repli après : ${out.errors.join(' ; ')})` : '';
-    setStatus('stage3-status', `Image créée avec ${PROVIDER_LABELS[out.provider] || out.provider}${fallbackNote}.`, 'ok');
+    const freeNote = out.provider === 'pollinations' ? ' Qualité limitée : pour des images nettes et fidèles, ajoutez une clé Gemini (« Clés IA »).' : '';
+    setStatus('stage3-status', `Image créée avec ${PROVIDER_LABELS[out.provider] || out.provider}${fallbackNote}.${freeNote}`, 'ok');
     return true;
   } catch (e) {
     targetSlide.loading = false;

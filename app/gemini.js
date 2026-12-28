@@ -758,7 +758,14 @@ export function generateLocalStoryboard({ idea, audience = 'Dirigeants', objecti
     }];
   } else {
     const title = (parsed.contentLines[0] || theme).slice(0, 80);
-    const points = parsed.contentLines.slice(1);
+    let points = parsed.contentLines.slice(1);
+    // Une question en dernière ligne est l'appel à l'action de l'auteur : elle devient la clôture
+    // (au lieu d'un « À vous de jouer. » générique).
+    let closingQuestion = '';
+    if (points.length >= 2 && /\?\s*$/.test(points[points.length - 1]) && points[points.length - 1].length <= 140) {
+      closingQuestion = points[points.length - 1].trim();
+      points = points.slice(0, -1);
+    }
     const target = effPages === 'auto' || !effPages
       ? Math.max(5, Math.min(8, points.length + 2))
       : Math.max(3, Number(effPages) || 6);
@@ -803,7 +810,7 @@ export function generateLocalStoryboard({ idea, audience = 'Dirigeants', objecti
 
     rawSlides.push({
       kind: 'closing',
-      title: 'À vous de jouer.',
+      title: closingQuestion || 'À vous de jouer.',
       caption: 'Répondez en commentaire.',
       visualMetaphor: '',
       imagePrompt: '',

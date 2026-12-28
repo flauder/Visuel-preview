@@ -159,6 +159,11 @@ select.txt option{background:var(--panel);color:var(--ink)}
 .pill-row.seg .pill[aria-pressed="true"]{position:relative;z-index:1}
 
 /* Bandeaux d'état */
+.nokey-banner{display:flex;align-items:center;gap:12px;margin:0 0 10px;padding:8px 10px 8px 14px;border:1px solid var(--line);background:var(--raised);font-size:12.5px;line-height:1.45;color:var(--soft)}
+.nokey-banner.hidden{display:none}
+.nokey-banner p{flex:1;margin:0}
+.nokey-banner strong{color:var(--ink);font-weight:500}
+.nokey-dot{width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none}
 .status-banner{padding:11px 14px;border-left:2px solid var(--accent);background:var(--raised);font-size:12.5px;line-height:1.5;color:var(--soft)}
 .status-banner.err{border-left-color:var(--err);color:#e9c3bc}
 .status-banner.ok{border-left-color:var(--ok);color:var(--ink)}

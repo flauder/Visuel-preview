@@ -310,7 +310,10 @@ test('Slide 8/8 (Point 3): centrage vertical quand texte court et 2 décors maxi
       title: 'Clarté.'
     }, 7, 8, { format: '4:5', themeId: 'executif', universeId: 'executif', fontStyle: 'serif-exec', corners: 'sharp' });
     const shortTitle = drawn.find(d => d.t === 'Clarté.');
-    assert.ok(shortTitle && shortTitle.y > 500 && shortTitle.y < 900, `Titre court doit être centré verticalement, reçu y=${shortTitle?.y}`);
+    // Depuis les visuels génératifs : un texte court laisse assez de place pour un emblème dessiné
+    // au-dessus du titre ; c'est l'ensemble emblème + texte qui est centré verticalement, le titre
+    // se place donc dans la moitié basse (jamais collé en haut, jamais dans le pied de page).
+    assert.ok(shortTitle && shortTitle.y > 500 && shortTitle.y < 1100, `Titre court doit être centré verticalement, reçu y=${shortTitle?.y}`);
 
     // 2. Style magazine + texture grille + typo : 2 décors max (donc PAS de filigrane géant NI de cadre en plus de grille + barre)
     drawn.length = 0;
