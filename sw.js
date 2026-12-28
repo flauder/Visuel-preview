@@ -1,5 +1,5 @@
 /* Studio Editorial — assets locaux uniquement ; zéro API externe. */
-const VERSION='studio-editorial-v6.0';
+const VERSION='studio-editorial-v7.0';
 const CORE=[
  './',
  './index.html',
@@ -21,6 +21,15 @@ const CORE=[
  './app/engine/creative.js',
  './app/engine/layout.js',
  './app/engine/visual.js',
+ './app/engine/imagegen.js',
+ './app/engine/post.js',
+ './app/engine/edit.js',
+ './app/engine/animate.js',
+ './app/engine/brand.js',
+ './app/openai.js',
+ './app/animation.js',
+ './app/brochure.js',
+ './vendor/gifenc.esm.js',
  './studio-guide.html',
  './studio-guide.css',
  './studio-aurora.css',

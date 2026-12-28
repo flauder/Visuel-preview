@@ -12,7 +12,7 @@ import { familyToKind, hasCycleSteps, resolvePalette } from './engine/layout.js'
 const KEY_STORAGE = 'studio.geminiKey';
 const LEGACY_KEYS = ['studio.da.geminiKey', 'studio.v4.geminiKey', 'studio-executif-gemini-key'];
 const TEXT_MODEL = 'gemini-2.5-flash';
-export const IMAGE_MODELS = ['gemini-3.1-flash-lite-image', 'gemini-nano-banana-2.1', 'gemini-2.5-flash-image'];
+export const IMAGE_MODELS = ['gemini-3.1-flash-image', 'gemini-3.1-flash-image-preview', 'gemini-2.5-flash-image'];
 const CORS_IMAGE_HOSTS = new Set(['api.openverse.org', 'upload.wikimedia.org', 'image.pollinations.ai']);
 
 function createLinkedAbort(ms, externalSignal) {
@@ -229,7 +229,7 @@ export async function generateImageWithGemini(prompt, signal = null, aspectRatio
       linked.cleanup();
     }
 
-    if (res.status === 404 && i < IMAGE_MODELS.length - 1) {
+    if ((res.status === 404 || res.status === 400) && i < IMAGE_MODELS.length - 1) {
       lastErr = new Error(`Modèle image indisponible (${model}, 404).`);
       continue;
     }
@@ -842,4 +842,44 @@ export async function generateDeckConceptsWithGemini(slides, context = {}) {
   } catch {
     return localDeck;
   }
+}
+
+/* ---------- V4 : appels texte JSON génériques (post LinkedIn, retouche en langage naturel) ---------- */
+export async function geminiJson(prompt, { timeoutMs = 30000, temperature = 0.6 } = {}) {
+  const key = getGeminiKey();
+  if (!key) return null;
+  const linked = createLinkedAbort(timeoutMs);
+  try {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${TEXT_MODEL}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature } }),
+      signal: linked.signal
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const text = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+    const match = text.match(/\{[\s\S]*\}/);
+    return match ? safeJsonParse(match[0], 'Réponse Gemini') : null;
+  } catch {
+    return null;
+  } finally {
+    linked.cleanup();
+  }
+}
+
+export async function generatePostWithGemini(slides, { tone = 'sobre', audience = 'Dirigeants' } = {}) {
+  const deck = (slides || []).map((s, i) => ({ n: i + 1, title: s.title, caption: s.caption, left: s.leftCol, right: s.rightCol }));
+  return geminiJson(`Tu es un copywriter LinkedIn francophone haut de gamme. Écris le texte du post qui accompagne ce carrousel, pour le public « ${audience} », ton « ${tone} ».
+Règles : accroche d'une ou deux lignes qui donne envie d'ouvrir le carrousel ; 3 à 6 lignes de corps courtes ; une question finale qui invite au commentaire ; 3 à 5 hashtags. N'utilise AUCUN chiffre qui n'apparaît pas dans le carrousel. Pas d'emoji. Français impeccable.
+Renvoie uniquement {"hook": "...", "body": ["..."], "cta": "...", "hashtags": ["#..."]}.
+Carrousel : ${JSON.stringify(deck)}`);
+}
+
+export async function interpretEditWithGemini(instruction, deckSummary) {
+  return geminiJson(`Traduis la demande de retouche de l'utilisateur en une liste d'actions pour un éditeur de présentations.
+Actions possibles (JSON) : {"type":"setTitle","slide":N,"value":"..."} ; {"type":"setCaption","slide":N,"value":"..."} ; {"type":"setKind","slide":N,"kind":"photo|photo-round|typo|metrics|split|cycle|timeline|pillars|quote|bar|line|donut|radar|closing|cover"} ; {"type":"refineImage","slide":N,"instruction":"..."} ; {"type":"addSlide","after":N,"kind":"...","title":"...","caption":"..."} ; {"type":"deleteSlide","slide":N} ; {"type":"moveSlide","from":N,"to":M} ; {"type":"direction","index":1|2|3} ; {"type":"universe","id":"executif|minimaliste|magazine|cinematique|humain"} ; {"type":"tone","value":"sobre|drôle|chaleureux|direct|pédagogique"}.
+Les numéros de slide commencent à 1. N'invente aucun chiffre. Renvoie uniquement {"actions":[...]}.
+Deck : ${JSON.stringify(deckSummary)}
+Demande : ${JSON.stringify(String(instruction || '').slice(0, 500))}`, { temperature: 0.2 });
 }

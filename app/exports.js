@@ -2,7 +2,7 @@
 
 import { renderSlideToCanvas } from './renderer.js';
 
-function loadScript(src, check) {
+export function loadScript(src, check) {
   if (check()) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const s = document.createElement('script');
@@ -22,7 +22,7 @@ function loadScript(src, check) {
   });
 }
 
-function slugify(s) {
+export function slugify(s) {
   return String(s || 'studio-executif')
     .toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'studio';
@@ -39,7 +39,7 @@ function safeCanvasDataUrl(cv, type = 'image/jpeg', quality = 0.92) {
   }
 }
 
-function triggerDownload(href, filename, isBlobUrl = false) {
+export function triggerDownload(href, filename, isBlobUrl = false) {
   const a = document.createElement('a');
   a.href = href;
   a.download = filename;

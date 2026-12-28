@@ -244,5 +244,6 @@ test('C-08: exportPng rejette sa promesse si toBlob renvoie null', async () => {
 
 test('Section 18 Q2: IMAGE_MODELS utilise les modèles Gemini image actuels', () => {
   assert.ok(Array.isArray(IMAGE_MODELS) && IMAGE_MODELS.length >= 2);
-  assert.ok(IMAGE_MODELS.includes('gemini-3.1-flash-lite-image'));
+  assert.ok(IMAGE_MODELS.includes('gemini-3.1-flash-image'), 'modèle documenté par Google (Nano Banana 2)');
+  assert.ok(!IMAGE_MODELS.some(m => /lite-image|nano-banana/.test(m)), 'aucun nom de modèle inexistant');
 });

@@ -830,10 +830,10 @@ function drawTypoSlide(ctx, slide, layout, T, fontCfg, meta, W, H, M, usedDecors
   ctx.textAlign = align;
 
   // Context eyebrow label in spaced uppercase
-  const eyebrow = (slide.narrativeRole || meta.theme || 'THÈSE').toUpperCase();
+  const eyebrow = slide.hideEyebrow ? '' : (slide.narrativeRole || meta.theme || 'THÈSE').toUpperCase();
   ctx.fillStyle = T.accent;
   ctx.font = `600 ${isWide ? 16 : 18}px Inter, sans-serif`;
-  ctx.fillText(eyebrow.split('').join(' '), anchorX, blockTop + 18, maxW);
+  if (eyebrow) ctx.fillText(eyebrow.split('').join(' '), anchorX, blockTop + 18, maxW);
 
   // Accent rule under eyebrow
   ctx.strokeStyle = T.accent;
@@ -1437,7 +1437,16 @@ function drawHeaderBar(ctx, slide, meta, T, styleId, W, M, index, total, overPho
   const headerLabel = T.isExec
     ? (meta.author || slide.narrativeRole || 'STUDIO EXÉCUTIF').toUpperCase().split('').join(' ')
     : (meta.author || 'Studio Exécutif');
-  ctx.fillText(headerLabel, M, 62, W * 0.65);
+  let labelX = M;
+  const brandImg = meta._brandImg;
+  if (brandImg && brandImg.naturalWidth) {
+    const h = 46;
+    const w = Math.min(220, Math.round(brandImg.naturalWidth * (h / brandImg.naturalHeight)));
+    const dh = Math.round(w * (brandImg.naturalHeight / brandImg.naturalWidth));
+    ctx.drawImage(brandImg, M, 62 - 34 - Math.max(0, (dh - h) / 2), w, Math.min(dh, h));
+    labelX = M + w + 18;
+  }
+  ctx.fillText(headerLabel, labelX, 62, W * 0.65 - (labelX - M));
   if (T.isExec) {
     ctx.strokeStyle = overPhoto ? 'rgba(236,232,225,0.28)' : (T.line || '#2b2a27');
     ctx.lineWidth = 1;
@@ -1629,6 +1638,11 @@ export async function renderSlideToCanvas(canvas, slide, index, total, meta = {}
   const needsImg = !NON_IMAGE_RENDER_KINDS.has(slide.kind) && !(isWide && slide.kind === 'closing') && !!slide.image;
   const preloadedImg = needsImg ? await loadImg(slide.image) : null;
   if (canvasRenderTokens.get(canvas) !== myToken) return false;
+  if (meta.brandLogo && typeof meta.brandLogo === 'string') {
+    const brandImg = await loadImg(meta.brandLogo);
+    if (canvasRenderTokens.get(canvas) !== myToken) return false;
+    meta = { ...meta, _brandImg: brandImg };
+  }
 
   const baseTheme = THEMES[meta.themeId] || THEMES.executif;
   const T = meta.customPalette && meta.customPalette.bg ? { ...baseTheme, ...meta.customPalette } : baseTheme;

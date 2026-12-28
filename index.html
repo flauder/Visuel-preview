@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#FAF7F2">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://generativelanguage.googleapis.com https://image.pollinations.ai https://api.openverse.org https://commons.wikimedia.org https://upload.wikimedia.org; img-src 'self' data: blob: https:; font-src 'self'; worker-src 'self'; form-action 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://generativelanguage.googleapis.com https://api.openai.com https://image.pollinations.ai https://api.openverse.org https://commons.wikimedia.org https://upload.wikimedia.org; img-src 'self' data: blob: https:; font-src 'self'; worker-src 'self'; form-action 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'self'">
 <title>Studio Exécutif — Création &amp; Voix (Mobile &amp; PC)</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/favicon-32.png" type="image/png">
@@ -174,6 +174,15 @@
 
   <!-- ==================== 3. STUDIO VISUEL ==================== -->
   <section id="stage-3" class="hidden">
+    <div class="card mb-18 edit-bar">
+      <label class="field-label" for="edit-command">Retouche en langage naturel (écrit ou voix)</label>
+      <div class="ov-search">
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-mic-edit" aria-label="Dicter une retouche">🎙</button>
+        <input id="edit-command" class="txt" type="text" placeholder="Ex. passe la slide 3 en radar · image plus chaleureuse · ajoute une slide citation après la 2">
+        <button type="button" class="btn btn-blue btn-sm" id="btn-apply-edit">Appliquer</button>
+      </div>
+      <p id="edit-feedback" class="ov-msg hidden mt-10"></p>
+    </div>
     <div id="direction-cards-wrap" class="direction-wrap card hidden mb-18">
       <div class="row-between mb-8">
         <p class="field-label mb-0">Trois directions créatives complètes (1 clic bascule tout le deck)</p>
@@ -221,6 +230,11 @@
             <button type="button" class="btn btn-ghost btn-sm" id="btn-save-json">Sauver .json</button>
             <button type="button" class="btn btn-ghost btn-sm" id="btn-load-json">Ouvrir .json</button>
           </div>
+          <div class="row-wrap mt-10">
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-post">✍ Post LinkedIn</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-anim">🎞 Animation · GIF</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-brochure">📄 Plaquette A4</button>
+          </div>
           <span id="save-indicator" class="save-hint"></span>
           <div id="stage3-status" class="status-banner hidden mt-12" role="status" aria-live="polite"></div>
         </div>
@@ -254,6 +268,10 @@
                 <strong>Humain</strong>
                 <small>Chaleureux &amp; réel</small>
               </button>
+            </div>
+            <div class="row-wrap mt-10">
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-brand-logo">Ma marque : importer un logo</button>
+              <button type="button" class="btn btn-ghost btn-sm hidden" id="btn-brand-clear">Retirer la marque</button>
             </div>
           </div>
 
@@ -380,8 +398,12 @@
               <div class="btn-row mt-10">
                 <button type="button" class="btn btn-ghost btn-sm" id="btn-ov-search">🔍 Photos réelles</button>
                 <button type="button" class="btn btn-ghost btn-sm" id="btn-free-4">🖼 Photos auto</button>
-                <button type="button" class="btn btn-ghost btn-sm" id="btn-regen-one">✨ Gemini</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-regen-one">✨ Image sur mesure</button>
                 <button type="button" class="btn btn-ghost btn-sm" id="btn-upload-one">📷 Importer</button>
+              </div>
+              <div class="ov-search mt-10">
+                <input id="img-refine-input" class="txt" type="text" placeholder="Consigne : plus chaleureux, vue de dessus, plus drôle…">
+                <button type="button" class="btn btn-blue btn-sm" id="btn-img-refine">↻ Refaire l’image</button>
               </div>
               <p id="ov-msg" class="ov-msg hidden mt-10"></p>
               <div id="ov-grid" class="ov-grid hidden mt-10"></div>
@@ -489,11 +511,15 @@
 <!-- Modal Clé Gemini -->
 <dialog id="key-dialog">
   <form method="dialog" class="modal-body">
-    <h2>Clé API Google AI Studio (Gemini)</h2>
+    <h2>Clés API (Gemini, OpenAI)</h2>
     <p>Stockée <strong>uniquement dans ce navigateur</strong> et envoyée par en-tête sécurisé <code>x-goog-api-key</code> (jamais dans l'URL ni dans les exports). Créez une clé gratuite sur <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="link-blue">aistudio.google.com/apikey</a>.</p>
     <div>
       <label class="field-label" for="gemini-key-input">Clé API Gemini</label>
       <input id="gemini-key-input" class="txt" type="password" autocomplete="off" placeholder="AIza…">
+    </div>
+    <div>
+      <label class="field-label" for="openai-key-input">Clé API OpenAI (facultative, images GPT Image)</label>
+      <input id="openai-key-input" class="txt" type="password" autocomplete="off" placeholder="sk-…">
     </div>
     <div class="row-end">
       <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-key">Effacer</button>
@@ -502,6 +528,61 @@
   </form>
 </dialog>
 
+<dialog id="post-dialog">
+  <form method="dialog" class="modal-body">
+    <h2>Texte du post LinkedIn</h2>
+    <p>Généré à partir de votre carrousel, sans aucun chiffre qui n’y figure pas. Modifiez-le librement avant de copier.</p>
+    <textarea id="post-text" class="txt" rows="14"></textarea>
+    <p id="post-status" class="ov-msg hidden"></p>
+    <div class="row-end">
+      <button type="button" class="btn btn-ghost btn-sm" id="btn-post-gemini">Améliorer avec Gemini</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="btn-post-copy">Copier</button>
+      <button type="submit" value="close" class="btn btn-blue btn-sm">Fermer</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="anim-dialog">
+  <form method="dialog" class="modal-body">
+    <h2>Animation et GIF</h2>
+    <div class="pill-row" id="anim-mode-pills">
+      <button type="button" class="pill" data-val="slide" aria-pressed="true">Slide affichée</button>
+      <button type="button" class="pill" data-val="humor" aria-pressed="false">GIF drôle en 3 temps</button>
+    </div>
+    <div id="anim-slide-fields" class="stack-12">
+      <label class="field-label" for="anim-preset">Effet</label>
+      <select id="anim-preset" class="txt">
+        <option value="complet" selected>Apparition + comptage des chiffres + zoom lent</option>
+        <option value="comptage">Comptage des chiffres</option>
+        <option value="apparition">Apparition douce</option>
+        <option value="zoom">Zoom lent</option>
+      </select>
+      <label class="field-label" for="anim-duration">Durée</label>
+      <select id="anim-duration" class="txt">
+        <option value="3">3 secondes</option>
+        <option value="4" selected>4 secondes</option>
+        <option value="6">6 secondes</option>
+      </select>
+    </div>
+    <div id="anim-humor-fields" class="stack-12 hidden">
+      <label class="field-label" for="humor-setup">1. La situation</label>
+      <input id="humor-setup" class="txt" type="text" maxlength="90" placeholder="Lundi, 9 h : 147 e-mails non lus.">
+      <label class="field-label" for="humor-twist">2. Le rebondissement</label>
+      <input id="humor-twist" class="txt" type="text" maxlength="90" placeholder="L’agent IA les a déjà triés.">
+      <label class="field-label" for="humor-punch">3. La chute</label>
+      <input id="humor-punch" class="txt" type="text" maxlength="90" placeholder="Le café, lui, est encore chaud.">
+    </div>
+    <p id="anim-status" class="ov-msg hidden"></p>
+    <img id="anim-preview" class="anim-preview hidden" alt="Aperçu de l’animation">
+    <div class="row-end">
+      <button type="button" class="btn btn-ghost btn-sm" id="btn-anim-video">Vidéo MP4</button>
+      <button type="button" class="btn btn-blue btn-sm" id="btn-anim-gif">GIF</button>
+      <button type="submit" value="close" class="btn btn-ghost btn-sm">Fermer</button>
+    </div>
+  </form>
+</dialog>
+
+<input type="file" id="file-logo" accept="image/png,image/jpeg,image/webp,image/svg+xml" class="hidden">
 <input type="file" id="file-photo" accept="image/png,image/jpeg,image/webp" class="hidden">
 <input type="file" id="file-json" accept="application/json,.json" class="hidden">
 
