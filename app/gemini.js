@@ -155,7 +155,7 @@ export function setGeminiKey(val) {
   } catch {}
 }
 
-export async function analyzeWithDA({ idea, audience = 'Dirigeants', objective = 'expliquer', tone = 'sobre', format, pageCount, imageStyle, refineNote = '', currentSlides = [] }) {
+export async function analyzeWithDA({ idea, audience = 'Dirigeants', objective = 'expliquer', tone = 'sobre', format, pageCount, imageStyle, refineNote = '', currentSlides = [], signal = null }) {
   const key = getGeminiKey();
   if (!key) return generateLocalStoryboard({ idea, audience, objective, tone, format, pageCount, imageStyle });
 
@@ -233,7 +233,7 @@ ${pageRules}
     systemInstruction: { parts: [{ text: sys }] },
     contents: [{ parts: [{ text: userMsg }] }],
     generationConfig: { responseMimeType: 'application/json', temperature: 0.7 }
-  }, { timeoutMs: 35000, key });
+  }, { timeoutMs: 35000, key, signal });
   const text = geminiText(data);
   const match = text.match(/\{[\s\S]*\}/);
   if (!match) throw new Error('Format JSON inattendu renvoyé par Gemini.');

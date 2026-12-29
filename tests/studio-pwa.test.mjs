@@ -268,7 +268,8 @@ test('renderer.js: parseChartData (via renderSlideToCanvas) gère valeurs normal
     assert.ok(rendered1.filter(t => t === '1500').length >= 2, `Attendu deux valeurs 1500 (1 500 et 1.500 €) dans ${JSON.stringify(rendered1)}`);
     assert.ok(rendered1.includes('42.5'), `Attendu 42.5 dans ${JSON.stringify(rendered1)}`);
 
-    // 2. Valeurs négatives bornées à 0
+    // 2. Valeurs négatives CONSERVÉES (audit 2, A01). Ce test encodait auparavant « bornées à 0 » :
+    //    comportement volontairement changé, un chiffre négatif ne doit jamais devenir 0.
     const cv2 = createMockCanvas();
     await renderSlideToCanvas(
       cv2,
@@ -276,10 +277,12 @@ test('renderer.js: parseChartData (via renderSlideToCanvas) gère valeurs normal
       0, 1, { format: '4:5', themeId: 'ivory' }
     );
     const rendered2 = cv2._texts.map(t => t.txt);
-    assert.ok(rendered2.includes('0'), `Attendu 0 pour valeur négative dans ${JSON.stringify(rendered2)}`);
+    assert.ok(rendered2.includes('\u221250'), `Attendu −50 pour valeur négative dans ${JSON.stringify(rendered2)}`);
+    assert.ok(!rendered2.includes('0'));
     assert.ok(rendered2.includes('100'));
 
-    // 3. Chaîne vide ou invalide -> fallback sans récursion infinie + badge "Exemple"
+    // 3. Chaîne vide ou invalide -> plus d'exemple substitué en silence (audit 2, A02) :
+    //    cadre « Données à compléter », aucun chiffre d'exemple dessiné, sans récursion infinie.
     const cv3 = createMockCanvas();
     await renderSlideToCanvas(
       cv3,
@@ -287,8 +290,8 @@ test('renderer.js: parseChartData (via renderSlideToCanvas) gère valeurs normal
       0, 1, { format: '4:5', themeId: 'ivory' }
     );
     const rendered3 = cv3._texts.map(t => t.txt);
-    assert.ok(rendered3.includes('Exemple'));
-    assert.ok(rendered3.includes('Vitesse'));
+    assert.ok(rendered3.includes('Données à compléter'));
+    assert.ok(!rendered3.includes('Vitesse'));
 
     const cv4 = createMockCanvas();
     await renderSlideToCanvas(
@@ -297,7 +300,8 @@ test('renderer.js: parseChartData (via renderSlideToCanvas) gère valeurs normal
       0, 1, { format: '16:9', themeId: 'night' }
     );
     const rendered4 = cv4._texts.map(t => t.txt);
-    assert.ok(rendered4.includes('Gain direct'));
+    assert.ok(rendered4.includes('Données à compléter'));
+    assert.ok(!rendered4.includes('Gain direct'));
   } finally {
     globalThis.document = prevDoc;
   }

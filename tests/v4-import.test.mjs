@@ -19,11 +19,12 @@ const fixture = name => fs.readFileSync(new URL(`./fixtures/${name}`, import.met
 /* ---------- Tableaux ---------- */
 
 test('Import — nombres à la française et à l’anglaise', () => {
-  assert.deepEqual(parseLocaleNumber('1 234,5'), { n: 1234.5, unit: '' });
-  assert.deepEqual(parseLocaleNumber('1,234.5'), { n: 1234.5, unit: '' });
-  assert.deepEqual(parseLocaleNumber('12 %'), { n: 12, unit: '%' });
-  assert.deepEqual(parseLocaleNumber('1 200 €'), { n: 1200, unit: '€' });
-  assert.deepEqual(parseLocaleNumber('(450)'), { n: -450, unit: '' });
+  // Audit 2 (A04) : le résultat porte aussi `decimals` (précision écrite conservée) ; valeurs et unités inchangées.
+  assert.deepEqual(parseLocaleNumber('1 234,5'), { n: 1234.5, unit: '', decimals: 1 });
+  assert.deepEqual(parseLocaleNumber('1,234.5'), { n: 1234.5, unit: '', decimals: 1 });
+  assert.deepEqual(parseLocaleNumber('12 %'), { n: 12, unit: '%', decimals: 0 });
+  assert.deepEqual(parseLocaleNumber('1 200 €'), { n: 1200, unit: '€', decimals: 0 });
+  assert.deepEqual(parseLocaleNumber('(450)'), { n: -450, unit: '', decimals: 0 });
   assert.equal(parseLocaleNumber('T1 2026'), null);
   assert.equal(parseLocaleNumber('abc'), null);
 });
@@ -386,6 +387,10 @@ test('Import — intégration : local uniquement, bibliothèques déclarées, se
   }
   const html = read('../index.html');
   assert.match(html, /id="dropzone"/);
-  assert.match(html, /Traitement local, aucun envoi/);
+  // Audit 2 (B15) : la mention distingue désormais l'extraction locale des fichiers et l'envoi du brief lors de
+  // l'analyse IA (ancienne mention « Traitement local, aucun envoi » jugée trompeuse), avec l'option d'analyse locale.
+  assert.match(html, /Extraction locale des fichiers, aucun envoi/);
+  assert.match(html, /le texte du brief \(résumés de fichiers compris\) est envoyé à Gemini/);
+  assert.match(html, /id="local-only-analysis"/);
   assert.ok(!/unsafe-(inline|eval)|wasm-unsafe-eval/.test(/Content-Security-Policy" content="([^"]+)"/.exec(html)[1]), 'CSP inchangée et stricte');
 });

@@ -14,6 +14,23 @@ export const MAX_PDF_PAGES = 60;
 /** Nombre maximal de fichiers conservés (mémoire et IndexedDB) : au-delà, l'ajout est refusé. */
 export const MAX_IMPORTS = 40;
 const PDF_MIN_IMAGE = 220;
+/** Budget mémoire des images extraites d'un PDF : pixels par image et pour tout le document,
+ * contrôlés AVANT toute allocation (canvas, createImageData). */
+export const PDF_IMAGE_LIMITS = { maxPixels: 16e6, maxTotalPixels: 64e6, maxSide: 12000 };
+
+/** L'image (w × h) peut-elle être convertie sans dépasser le budget ? used = pixels déjà alloués. */
+export function pdfImageFits(w, h, used = 0, limits = PDF_IMAGE_LIMITS) {
+  const px = w * h;
+  if (!(w > 0 && h > 0)) return false;
+  if (w > limits.maxSide || h > limits.maxSide) return false;
+  if (px > limits.maxPixels) return false;
+  return used + px <= limits.maxTotalPixels;
+}
+
+/** Résumé d'un PDF : pages lues sur pages totales quand le document dépasse la limite. */
+export function pdfPagesLabel(total, read) {
+  return read < total ? `${read} pages analysées sur ${total}` : `${total} page${total > 1 ? 's' : ''}`;
+}
 
 /* ---------- Types de fichiers ---------- */
 
@@ -197,9 +214,10 @@ function pdfImageToCanvas(img) {
   if (!img) return null;
   const w = img.width || img.bitmap?.width, h = img.height || img.bitmap?.height;
   if (!w || !h) return null;
+  // Image déjà décodée par pdf.js : dessinée directement à la taille réduite (pas de canvas pleine taille)
+  if (img.bitmap) { return scaled(img.bitmap, w, h, 1600); }
   const c = canvasOf(w, h);
   const ctx = c.getContext('2d');
-  if (img.bitmap) { ctx.drawImage(img.bitmap, 0, 0); return c; }
   if (!img.data) return null;
   const out = ctx.createImageData(w, h);
   const d = img.data, o = out.data;
@@ -234,6 +252,8 @@ async function importPdf(file, onProgress) {
     const pages = [];
     const images = [];
     const seen = new Set();
+    let pixelsUsed = 0;
+    let skippedImages = 0;
     const n = Math.min(doc.numPages, MAX_PDF_PAGES);
     let thumb = '';
     for (let p = 1; p <= n; p++) {
@@ -270,6 +290,9 @@ async function importPdf(file, onProgress) {
         const obj = await objOf(page, name);
         const w = obj?.width || obj?.bitmap?.width || 0, h = obj?.height || obj?.bitmap?.height || 0;
         if (w < PDF_MIN_IMAGE || h < PDF_MIN_IMAGE * 0.7) continue;
+        // Budget de pixels vérifié avant toute allocation : une numérisation géante est ignorée
+        if (!pdfImageFits(w, h, pixelsUsed)) { skippedImages++; continue; }
+        pixelsUsed += w * h;
         const cv = pdfImageToCanvas(obj);
         if (!cv) continue;
         const m = await measureImage(cv, cv.width, cv.height);
@@ -298,6 +321,7 @@ async function importPdf(file, onProgress) {
       pdf: {
         pages: doc.numPages,
         readPages: n,
+        skippedImages,
         title: brief.title,
         brief: brief.text,
         ideas: brief.ideas,
@@ -306,7 +330,7 @@ async function importPdf(file, onProgress) {
         scanned,
         images
       },
-      summary: pdfSummary(doc.numPages, brief, images.length, scanned)
+      summary: pdfSummary(doc.numPages, brief, images.length, scanned, n)
     };
   } finally {
     try { await task.destroy(); } catch { /* ignoré */ }
@@ -315,9 +339,10 @@ async function importPdf(file, onProgress) {
 
 function plural(n, one, many = `${one}s`) { return `${n} ${n > 1 ? many : one}`; }
 
-function pdfSummary(pages, brief, nImages, scanned) {
-  if (scanned) return `${plural(pages, 'page')} · peu de texte lisible (PDF scanné ?)`;
-  return [plural(pages, 'page'), plural(brief.ideas, 'idée clé', 'idées clés'), plural(brief.figures.length, 'chiffre'), nImages ? plural(nImages, 'image') : ''].filter(Boolean).join(' · ');
+function pdfSummary(pages, brief, nImages, scanned, read = pages) {
+  const label = pdfPagesLabel(pages, read);
+  if (scanned) return `${label} · peu de texte lisible (PDF scanné ?)`;
+  return [label, plural(brief.ideas, 'idée clé', 'idées clés'), plural(brief.figures.length, 'chiffre'), nImages ? plural(nImages, 'image') : ''].filter(Boolean).join(' · ');
 }
 
 /* ---------- Excel et CSV ---------- */
@@ -341,6 +366,7 @@ async function importTable(file, kind) {
   const first = out[0].tables[0];
   const sel = defaultSelection(first);
   const nTables = out.reduce((a, s) => a + s.tables.length, 0);
+  const cut = out.some(s => s.tables.some(t => t.truncated));
   return {
     kind,
     table: {
@@ -348,7 +374,7 @@ async function importTable(file, kind) {
       selection: { sheet: 0, table: 0, labelCol: sel.labelCol, valueCols: sel.valueCol >= 0 ? [sel.valueCol] : [] },
       useInDeck: true
     },
-    summary: `${plural(out.length, 'feuille')} · ${plural(nTables, 'tableau', 'tableaux')} · ${plural(first.rows.length, 'ligne')}`
+    summary: `${plural(out.length, 'feuille')} · ${plural(nTables, 'tableau', 'tableaux')} · ${plural(first.rows.length, 'ligne')}${cut ? ' lues (fichier tronqué)' : ''}`
   };
 }
 

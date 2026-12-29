@@ -133,8 +133,11 @@ export function exportPng(canvas, index, theme = '') {
   });
 }
 
-export function exportJson(payload) {
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+/** Fichier projet : texte JSON compact déjà préparé (poids vérifié par engine/projectfile.js) ou objet. */
+export function exportJson(payload, theme = '') {
+  const text = typeof payload === 'string' ? payload : JSON.stringify(payload);
+  const blob = new Blob([text], { type: 'application/json' });
   const u = URL.createObjectURL(blob);
-  triggerDownload(u, `${slugify(payload.theme || 'projet')}.json`, true);
+  triggerDownload(u, `${slugify((typeof payload === 'object' && payload?.theme) || theme || 'projet')}.json`, true);
+  return blob.size;
 }

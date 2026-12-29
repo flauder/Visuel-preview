@@ -1,7 +1,38 @@
 /* Synchronisation des trois directions créatives (fonctions pures).
- * Le texte et la structure du deck (titres, conclusions, ajout, suppression, déplacement de page)
- * sont communs aux trois directions ; la forme et les visuels restent propres à chacune.
- * Les slides inchangées gardent leur objet, donc leur image propre à la direction. */
+ * Le CONTENU du deck (texte, chiffres, données des graphiques, listes) et sa structure (ajout, suppression,
+ * déplacement de page) sont communs aux trois directions ; la DIRECTION ARTISTIQUE (forme, visuels, cadrage)
+ * reste propre à chacune. Les slides inchangées gardent leur objet, donc leur image propre à la direction. */
+
+/** Propriétés de CONTENU : une correction faite dans une direction vaut pour les trois. */
+export const CONTENT_FIELDS = Object.freeze([
+  'title', 'caption', 'leftCol', 'rightCol', 'chartData', 'chartUnit', 'pillars', 'quote', 'cycleSteps', 'columns',
+  'dataSource', 'dataWarning', 'kpiPending'
+]);
+
+/** Propriétés de DIRECTION ARTISTIQUE : jamais recopiées d'une direction à l'autre. */
+export const DIRECTION_FIELDS = Object.freeze([
+  'kind', 'image', 'imageMeta', 'imagePrompt', 'visualMetaphor', 'visualDirective', 'layout', 'concepts', 'conceptChosen',
+  'sideFlip', 'directionId', 'loading', 'pendingImageRef', 'quality', 'why', 'analysis', 'narrativeRole', 'hideEyebrow'
+]);
+
+const copyVal = v => (v && typeof v === 'object' ? JSON.parse(JSON.stringify(v)) : v);
+
+/** Champs de contenu modifiés entre deux états d'une slide (copies indépendantes). */
+export function contentDiff(before = {}, after = {}) {
+  const out = {};
+  for (const k of CONTENT_FIELDS) {
+    const a = before?.[k], b = after?.[k];
+    if (JSON.stringify(a ?? null) !== JSON.stringify(b ?? null)) out[k] = copyVal(b);
+  }
+  return out;
+}
+
+/** Instantané des champs de contenu d'une slide. */
+export function contentSnapshot(slide = {}) {
+  const out = {};
+  for (const k of CONTENT_FIELDS) if (slide?.[k] !== undefined) out[k] = copyVal(slide[k]);
+  return out;
+}
 
 /** Applique une opération de structure à une liste de slides (mutation). */
 export function applyStructuralOp(slides, op, makeSlide = s => s) {
@@ -56,7 +87,7 @@ export function applyToAllDirections(directions, activeIdx, activeSlides, op, cl
 }
 
 /**
- * Texte d'une slide (titre, conclusion) recopié dans les autres directions.
+ * Contenu d'une slide (titre, conclusion, chiffres, données de graphique, listes) recopié dans les autres directions.
  * Alignement par position ; directions désalignées : par l'ancien titre.
  */
 export function syncTextAcross(directions, activeIdx, index, patch, { activeLen = null, previousTitle = null } = {}) {
@@ -67,7 +98,12 @@ export function syncTextAcross(directions, activeIdx, index, patch, { activeLen 
     if (activeLen == null || d.slides.length === activeLen) target = d.slides[index];
     else if (previousTitle != null) target = d.slides.find(s => keyOf(s) === keyOf({ title: previousTitle }));
     if (!target) return;
-    Object.assign(target, patch);
+    // Contenu uniquement : un champ de direction artistique n'est jamais recopié
+    for (const [k, v] of Object.entries(patch || {})) {
+      if (DIRECTION_FIELDS.includes(k)) continue;
+      if (v === undefined) delete target[k];
+      else target[k] = copyVal(v);
+    }
     n++;
   });
   return n;

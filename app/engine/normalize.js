@@ -1,5 +1,7 @@
 /* Pure data normalization & validation for Gemini responses, JSON imports, and local persistence. */
 
+import { checkDataUrlLimits } from './imgheader.js';
+
 export const VALID_KINDS = new Set([
   'cover', 'photo', 'photo-round', 'typo', 'split', 'metrics',
   'radar', 'bar', 'line', 'donut',
@@ -86,7 +88,7 @@ function normalizeLayout(raw) {
   return Object.keys(out).length ? out : null;
 }
 
-const META_STRINGS = ['source', 'creator', 'license', 'sourceUrl', 'styleBibleId', 'directionId', 'chosenBy', 'importId', 'textHash'];
+const META_STRINGS = ['source', 'creator', 'license', 'sourceUrl', 'styleBibleId', 'directionId', 'chosenBy', 'importId', 'textHash', 'rejectedAi'];
 
 /** Métadonnées d'image : champs texte typés et bornés, score numérique, vérification booléenne. */
 function normalizeImageMeta(raw) {
@@ -104,7 +106,8 @@ export function normalizeSlide(raw) {
   const s = raw && typeof raw === 'object' ? raw : {};
   const kind = VALID_KINDS.has(s.kind) ? s.kind : 'photo';
   const rawImg = typeof s.image === 'string' ? s.image.trim() : '';
-  const safeImg = SAFE_DATA_IMG_RE.test(rawImg) ? rawImg : '';
+  // Contrôle d'en-tête avant tout décodage (images d'un .json ou d'une restauration comprises) : image géante refusée
+  const safeImg = SAFE_DATA_IMG_RE.test(rawImg) && !checkDataUrlLimits(rawImg) ? rawImg : '';
   const columns = normalizeColumns(s.columns);
 
   const out = {
@@ -150,6 +153,11 @@ export function normalizeSlide(raw) {
   if (typeof s.directionId === 'string' && s.directionId.trim()) out.directionId = s.directionId.trim();
   // Unité d'affichage des graphiques issus d'un fichier importé (k€, %, …)
   if (typeof s.chartUnit === 'string' && s.chartUnit.length <= 8) out.chartUnit = s.chartUnit;
+  // Fidélité des chiffres : avertissement d'import (fichier tronqué, unités mêlées) et chiffres clés à renseigner
+  if (typeof s.dataWarning === 'string' && s.dataWarning.trim()) out.dataWarning = s.dataWarning.trim().slice(0, 400);
+  if (s.kpiPending === true) out.kpiPending = true;
+  // Référence IndexedDB momentanément illisible : conservée pour ne jamais perdre l'image (voir storage.js)
+  if (!safeImg && typeof s.pendingImageRef === 'string' && /^img_[a-z0-9]+_\d+$/.test(s.pendingImageRef)) out.pendingImageRef = s.pendingImageRef;
 
   return out;
 }
@@ -217,7 +225,7 @@ export function normalizePalette(raw) {
 export function normalizeProject(raw) {
   const d = isPlainObject(raw) ? raw : {};
   const universeId = UNIVERSE_IDS.includes(d.universeId) ? d.universeId : 'executif';
-  const brandLogo = typeof d.brandLogo === 'string' && /^data:image\/(png|jpeg|webp);base64,/i.test(d.brandLogo) && d.brandLogo.length <= MAX_LOGO_CHARS ? d.brandLogo : '';
+  const brandLogo = typeof d.brandLogo === 'string' && /^data:image\/(png|jpeg|webp);base64,/i.test(d.brandLogo) && d.brandLogo.length <= MAX_LOGO_CHARS && !checkDataUrlLimits(d.brandLogo) ? d.brandLogo : '';
   const brandPalette = normalizePalette(d.brandPalette);
   const pc = Number(d.pageCount);
   const pageCount = Number.isInteger(pc) && pc >= 1 && pc <= MAX_GENERATED_SLIDES ? pc : 'auto';

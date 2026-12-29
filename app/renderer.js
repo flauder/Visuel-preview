@@ -2,6 +2,7 @@
  * 6 curated editorial themes + 11 visual/shape layouts + 4:5 & 16:9 support.
  */
 
+import { getDefaultChartData, chartDataStatus, kpiFieldPending } from './engine/chartdata.js';
 import { computeSlideLayout } from './engine/layout.js';
 import { isDuplicateCaption } from './engine/semantic.js';
 import { ANTV_KINDS, getDiagramImage } from './infographic.js';
@@ -9,7 +10,7 @@ import { pickIcons, drawIcon } from './engine/icons.js';
 import { planEntryFor } from './engine/genvisual.js';
 import { drawGenerativeVisual, accentOnDark } from './genart.js';
 import { findContentBox } from './engine/crop.js';
-import { ensureFontsLoaded, applyFontsToContext, resolveFonts } from './fonts.js';
+import { ensureFontsLoaded, applyFontsToContext, resolveFonts, failedFontFamilies } from './fonts.js';
 
 export const THEMES = {
   executif:  { label: 'Exécutif sobre',       bg: '#0b0b0a', surface: '#121210', soft: '#161614', ink: '#ece8e1', muted: '#b9b5ae', secondary: '#86827b', line: '#2b2a27', accent: '#b9a27a', accentAlt: '#a9b4c2', accentLight: '#b9a27a', darkBar: '#0b0b0a', darkText: '#ece8e1', pastels: ['#141412', '#141412', '#141412', '#141412'], pills: ['#1f1e1b', '#1f1e1b', '#1f1e1b', '#1f1e1b'], isExec: true },
@@ -150,6 +151,18 @@ function contrastText(hex) {
   return L > 0.42 ? '#0A1130' : '#FFFFFF';
 }
 
+function splitLongWord(ctx, word, maxW) {
+  if (!(maxW > 0) || ctx.measureText(word).width <= maxW) return [word];
+  const parts = [];
+  let cur = '';
+  for (const ch of Array.from(word)) {
+    if (cur && ctx.measureText(cur + ch).width > maxW) { parts.push(cur); cur = ch; }
+    else cur += ch;
+  }
+  if (cur) parts.push(cur);
+  return parts;
+}
+
 function wrapTextInfo(ctx, text, maxW, maxLines = 4) {
   const paragraphs = String(text || '').split(/\n/);
   const out = [];
@@ -160,7 +173,8 @@ function wrapTextInfo(ctx, text, maxW, maxLines = 4) {
       .trim()
       .replace(/ ([?!:;»])/g, '\u00A0$1')
       .replace(/([«]) /g, '$1\u00A0');
-    const words = cleanPara.split(' ').filter(Boolean);
+    // Mot plus large que la colonne (URL, identifiant) : découpé à la largeur mesurée
+    const words = cleanPara.split(' ').filter(Boolean).flatMap(w => splitLongWord(ctx, w, maxW));
     if (!words.length) continue;
     let line = '';
     for (const w of words) {
@@ -501,7 +515,7 @@ function drawTimeline(ctx, x, y, w, h, pillars, T) {
     if (desc) {
       ctx.fillStyle = T.muted;
       ctx.font = '500 22px Inter, sans-serif';
-      wrapText(ctx, desc, cardW - 48, 2).forEach((l, k) => ctx.fillText(l, cardX + 24, cy + 80 + k * 28));
+      wrapText(ctx, desc, cardW - 48, 2).forEach((l, k) => ctx.fillText(l, cardX + 24, cy + 80 + k * 28, cardW - 48));
     }
   });
 }
@@ -527,11 +541,11 @@ function drawSplitCompare(ctx, x, y, w, h, slide, T) {
   ctx.fillText('AVANT', x + pad + 32, y + 66);
   ctx.fillStyle = T.ink;
   ctx.font = '800 42px Inter, sans-serif';
-  wrapText(ctx, lH || 'Sans méthode', cw - 64, 3).forEach((l, k) => ctx.fillText(l, x + pad + 32, y + 140 + k * 52));
+  wrapText(ctx, lH || 'Sans méthode', cw - 64, 3).forEach((l, k) => ctx.fillText(l, x + pad + 32, y + 140 + k * 52, cw - 64));
   if (lS) {
     ctx.fillStyle = T.muted;
     ctx.font = '500 26px Inter, sans-serif';
-    wrapText(ctx, lS, cw - 64, 5).forEach((l, k) => ctx.fillText(l, x + pad + 32, y + 320 + k * 36));
+    wrapText(ctx, lS, cw - 64, 5).forEach((l, k) => ctx.fillText(l, x + pad + 32, y + 320 + k * 36, cw - 64));
   }
 
   // Right card
@@ -551,11 +565,11 @@ function drawSplitCompare(ctx, x, y, w, h, slide, T) {
   ctx.fillText('APRÈS', rx + 32, y + 66);
   ctx.fillStyle = exec ? T.ink : T.darkText;
   ctx.font = '800 42px Inter, sans-serif';
-  wrapText(ctx, rH || 'Avec méthode', cw - 64, 3).forEach((l, k) => ctx.fillText(l, rx + 32, y + 140 + k * 52));
+  wrapText(ctx, rH || 'Avec méthode', cw - 64, 3).forEach((l, k) => ctx.fillText(l, rx + 32, y + 140 + k * 52, cw - 64));
   if (rS) {
     ctx.fillStyle = exec ? T.muted : '#CBD5E1';
     ctx.font = '500 26px Inter, sans-serif';
-    wrapText(ctx, rS, cw - 64, 5).forEach((l, k) => ctx.fillText(l, rx + 32, y + 320 + k * 36));
+    wrapText(ctx, rS, cw - 64, 5).forEach((l, k) => ctx.fillText(l, rx + 32, y + 320 + k * 36, cw - 64));
   }
 }
 
@@ -812,7 +826,7 @@ function drawInfographicPage(ctx, slide, meta, W, H, M, T, fontCfg, cornerCfg) {
     }
     ctx.fillStyle = T.ink;
     ctx.font = `800 ${isWide ? 22 : 24}px Inter, sans-serif`;
-    wrapText(ctx, c.name || `Option ${i + 1}`, cw - 28, 2).forEach((l, k) => ctx.fillText(l, x + 16, cy + 36 + k * 26));
+    wrapText(ctx, c.name || `Option ${i + 1}`, cw - 28, 2).forEach((l, k) => ctx.fillText(l, x + 16, cy + 36 + k * 26, cw - 28));
 
     const pillY = cy + (isWide ? 74 : 86);
     if (exec) {
@@ -863,7 +877,7 @@ function drawInfographicPage(ctx, slide, meta, W, H, M, T, fontCfg, cornerCfg) {
       ctx.fillStyle = T.ink;
     }
     ctx.font = `600 ${isWide ? 14 : 15}px Inter, sans-serif`;
-    wrapText(ctx, c.ideal || '', cw - 40, 3).forEach((l, k) => ctx.fillText(l, x + 20, idealY + 26 + k * 20));
+    wrapText(ctx, c.ideal || '', cw - 40, 3).forEach((l, k) => ctx.fillText(l, x + 20, idealY + 26 + k * 20, cw - 40));
   });
 
   const by = cy + ch + 20;
@@ -882,7 +896,7 @@ function drawInfographicPage(ctx, slide, meta, W, H, M, T, fontCfg, cornerCfg) {
   ctx.fillText('L’essentiel à retenir', M + 24, by + 42);
   ctx.fillStyle = T.muted;
   ctx.font = '500 20px Inter, sans-serif';
-  wrapText(ctx, slide.caption || 'Comparez chaque option selon vos usages réels.', leftW - 48, 3).forEach((l, k) => ctx.fillText(l, M + 24, by + 78 + k * 28));
+  wrapText(ctx, slide.caption || 'Comparez chaque option selon vos usages réels.', leftW - 48, 3).forEach((l, k) => ctx.fillText(l, M + 24, by + 78 + k * 28, leftW - 48));
 
   if (exec) {
     ctx.strokeStyle = T.line || '#2b2a27';
@@ -895,7 +909,7 @@ function drawInfographicPage(ctx, slide, meta, W, H, M, T, fontCfg, cornerCfg) {
     ctx.fillStyle = T.darkText;
   }
   ctx.font = '700 20px Inter, sans-serif';
-  wrapText(ctx, '« ' + (slide.quote || 'La bonne approche est celle qui sert votre réalité.') + ' »', W - M * 2 - leftW - 60, 4).forEach((l, k) => ctx.fillText(l, M + leftW + 40, by + 48 + k * 28));
+  wrapText(ctx, '« ' + (slide.quote || 'La bonne approche est celle qui sert votre réalité.') + ' »', W - M * 2 - leftW - 60, 4).forEach((l, k) => ctx.fillText(l, M + leftW + 40, by + 48 + k * 28, W - M * 2 - leftW - 60));
 
   if (!isWide) {
     if (exec) {
@@ -1408,54 +1422,45 @@ function drawAttributionFooter(ctx, slide, T, W, H, M) {
 }
 
 /* ---------- Executive Data Visualizations (Radar, Bar, Line, Donut) ---------- */
-export function getDefaultChartData(kind) {
-  if (kind === 'radar') return 'Vitesse : 92 | 45\nQualité : 88 | 62\nCoût : 82 | 48\nAutonomie : 90 | 35\nContrôle : 95 | 72';
-  if (kind === 'bar') return 'E-mails : 85\nSynthèse : 78\nVeille : 68\nReporting : 92';
-  if (kind === 'line') return 'Sem. 1 : 22\nSem. 2 : 39\nSem. 3 : 58\nSem. 4 : 76\nSem. 5 : 94';
-  if (kind === 'donut') return 'Gain direct : 45\nQualité : 25\nRéactivité : 18\nVeille : 12';
-  return 'Axe 1 : 85\nAxe 2 : 72\nAxe 3 : 90\nAxe 4 : 65';
-}
+// Données : app/engine/chartdata.js (valeurs signées, jamais d'exemple substitué en silence).
+export { getDefaultChartData };
 
-function parseChartNumber(raw) {
-  let s = String(raw || '').trim().replace(/[^\d.,-]/g, '');
-  if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) {
-    s = s.replace(/\./g, '').replace(',', '.');
-  } else {
-    s = s.replace(',', '.');
-  }
-  const n = parseFloat(s);
-  return Number.isNaN(n) ? NaN : n;
-}
-
-function parseChartData(slide, _isFallback = false) {
-  const raw = String(slide.chartData || '').trim() || getDefaultChartData(slide.kind);
-  const rows = raw.split(/\n+/).map(line => {
-    const clean = line.trim();
-    if (!clean) return null;
-    const sep = clean.includes(':') ? ':' : (clean.includes('=') ? '=' : '|');
-    const idx = clean.indexOf(sep);
-    if (idx === -1) return null;
-    const label = clean.slice(0, idx).trim().slice(0, 22);
-    const valPart = clean.slice(idx + 1).trim();
-    const nums = valPart.split('|').map(parseChartNumber).filter(n => !Number.isNaN(n));
-    if (!label || !nums.length) return null;
-    return { label, v1: Math.max(0, nums[0]), v2: nums.length > 1 ? Math.max(0, nums[1]) : null };
-  }).filter(Boolean).slice(0, 12);
-  if (rows.length >= 2) return rows;
-  if (_isFallback) return [{ label: 'Axe 1', v1: 80, v2: null }, { label: 'Axe 2', v1: 60, v2: null }];
-  return parseChartData({ kind: slide.kind, chartData: getDefaultChartData(slide.kind) }, true);
-}
-
-/** Valeur affichée : format français et unité quand la slide vient de données importées (chartUnit). */
+const MINUS = '\u2212';
+/** Valeur affichée : signe typographique, format français et unité quand la slide en porte une (chartUnit). */
 function fmtChartValue(slide, v) {
-  if (typeof slide?.chartUnit !== 'string') return String(v);
-  const s = Number(v).toLocaleString('fr-FR', { maximumFractionDigits: 2 }).replace(/\u202F/g, '\u00A0');
-  return slide.chartUnit ? `${s}\u00A0${slide.chartUnit}` : s;
+  if (typeof slide?.chartUnit !== 'string') return Number(v) < 0 ? `${MINUS}${String(Math.abs(v))}` : String(v);
+  const s = Number(Math.abs(v)).toLocaleString('fr-FR', { maximumFractionDigits: 4 }).replace(/\u202F/g, '\u00A0');
+  const signed = Number(v) < 0 ? `${MINUS}${s}` : s;
+  return slide.chartUnit ? `${signed}\u00A0${slide.chartUnit}` : signed;
 }
 
-function isDefaultChartSlide(slide) {
-  const cur = String(slide?.chartData || '').trim();
-  return !cur || cur === getDefaultChartData(slide?.kind).trim();
+/** Graphique sans données exploitables : cadre « Données à compléter », aucun chiffre dessiné. */
+function drawChartPlaceholder(ctx, x, y, w, h, slide, T, r, status) {
+  const exec = !!T.isExec;
+  const { cx, cy, cw, ch } = drawChartCard(ctx, x, y, w, h, T, exec ? 0 : r, false);
+  ctx.save();
+  ctx.setLineDash?.([10, 8]);
+  ctx.strokeStyle = T.accent;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(cx + 24.5, cy + 24.5, cw - 49, ch - 49);
+  ctx.setLineDash?.([]);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = T.accent;
+  ctx.font = '800 34px Inter, sans-serif';
+  ctx.fillText(status.reason === 'negative' ? 'Forme à changer' : 'Données à compléter', cx + cw / 2, cy + ch / 2 - 18, cw - 80);
+  ctx.fillStyle = T.muted;
+  ctx.font = '500 22px Inter, sans-serif';
+  const hint = status.message.replace(/^Données à compléter : /, '');
+  wrapText(ctx, hint.charAt(0).toUpperCase() + hint.slice(1), cw - 120, 3)
+    .forEach((l, k) => ctx.fillText(l, cx + cw / 2, cy + ch / 2 + 26 + k * 30, cw - 100));
+  ctx.restore();
+}
+
+/** Données du graphique ou null (placeholder dessiné). */
+function chartItemsOrPlaceholder(ctx, x, y, w, h, slide, T, r) {
+  const st = chartDataStatus(slide);
+  if (!st.ok) { drawChartPlaceholder(ctx, x, y, w, h, slide, T, r, st); return null; }
+  return st;
 }
 
 function drawChartCard(ctx, x, y, w, h, T, r, isExample = false) {
@@ -1498,8 +1503,10 @@ function drawChartCard(ctx, x, y, w, h, T, r, isExample = false) {
 
 function drawRadarChart(ctx, x, y, w, h, slide, T, r) {
   const exec = !!T.isExec;
-  const { cx, cy, cw, ch } = drawChartCard(ctx, x, y, w, h, T, exec ? 0 : r, isDefaultChartSlide(slide));
-  const items = parseChartData(slide).slice(0, 6);
+  const st = chartItemsOrPlaceholder(ctx, x, y, w, h, slide, T, r);
+  if (!st) return;
+  const { cx, cy, cw, ch } = drawChartCard(ctx, x, y, w, h, T, exec ? 0 : r, st.example);
+  const items = st.rows.slice(0, 6);
   const n = items.length;
   const maxVal = Math.max(10, ...items.map(d => Math.max(d.v1, d.v2 || 0)));
   const centerX = cx + cw / 2;
@@ -1611,7 +1618,7 @@ function drawRadarChart(ctx, x, y, w, h, slide, T, r) {
     ctx.fillText(item.label, lx, ly, maxLblW);
     ctx.fillStyle = T.accent;
     ctx.font = `700 ${compact ? 17 : 20}px Inter, sans-serif`;
-    ctx.fillText(hasCompare && item.v2 !== null ? `${item.v1} vs ${item.v2}` : `${item.v1}`, lx, ly + (compact ? 22 : 25), maxLblW);
+    ctx.fillText(hasCompare && item.v2 !== null ? `${fmtChartValue(slide, item.v1)} vs ${fmtChartValue(slide, item.v2)}` : fmtChartValue(slide, item.v1), lx, ly + (compact ? 22 : 25), maxLblW);
   });
 
   if (hasCompare) {
@@ -1645,15 +1652,22 @@ function drawRadarChart(ctx, x, y, w, h, slide, T, r) {
 function drawBarChart(ctx, x, y, w, h, slide, T, r) {
   const exec = !!T.isExec;
   const barR = exec ? 0 : Math.min(14, r);
-  const { cx, cy, cw, ch } = drawChartCard(ctx, x, y, w, h, T, exec ? 0 : r, isDefaultChartSlide(slide));
-  const items = parseChartData(slide).slice(0, 6);
-  const maxVal = Math.max(1, ...items.map(d => d.v1));
+  const st = chartItemsOrPlaceholder(ctx, x, y, w, h, slide, T, r);
+  if (!st) return;
+  const { cx, cy, cw, ch } = drawChartCard(ctx, x, y, w, h, T, exec ? 0 : r, st.example);
+  const items = st.rows.slice(0, 6);
+  // Axe zéro adapté : valeurs signées conservées (une barre négative part vers la gauche du zéro)
+  const minV = Math.min(0, ...items.map(d => d.v1));
+  const maxV = Math.max(0, ...items.map(d => d.v1));
+  const span = (maxV - minV) || 1;
   const topVal = Math.max(...items.map(d => d.v1));
   const padX = 40, padY = 44;
   const rowH = (ch - padY * 2) / items.length;
   const labelW = Math.min(240, cw * 0.30);
   const valColW = 92;
   const barMaxW = Math.max(80, cw - padX * 2 - labelW - valColW);
+  const bx = cx + padX + labelW;
+  const x0 = bx + (-minV / span) * barMaxW;
 
   ctx.save();
   items.forEach((d, i) => {
@@ -1664,7 +1678,6 @@ function drawBarChart(ctx, x, y, w, h, slide, T, r) {
     ctx.textAlign = 'left';
     ctx.fillText(d.label, cx + padX, ry + bh * 0.72, labelW - 16);
 
-    const bx = cx + padX + labelW;
     if (exec) {
       ctx.strokeStyle = T.line || '#2b2a27';
       ctx.lineWidth = 1;
@@ -1674,43 +1687,60 @@ function drawBarChart(ctx, x, y, w, h, slide, T, r) {
       roundRect(ctx, bx, ry, barMaxW, bh, barR); ctx.fill();
     }
 
-    const fillW = d.v1 <= 0 ? 0 : Math.max(10, (d.v1 / maxVal) * barMaxW);
-    if (fillW > 0) {
+    const len = d.v1 === 0 ? 0 : Math.max(6, (Math.abs(d.v1) / span) * barMaxW);
+    const startX = d.v1 >= 0 ? x0 : x0 - len;
+    if (len > 0) {
       if (exec) {
         // Zéro arrondi, zéro aplat champagne : barre encadrée filet accent ou neutre
         ctx.fillStyle = T.soft;
-        ctx.fillRect(bx, ry, fillW, bh);
-        ctx.strokeStyle = d.v1 === topVal ? T.accent : (T.accentAlt || T.muted);
+        ctx.fillRect(startX, ry, len, bh);
+        ctx.strokeStyle = d.v1 === topVal && d.v1 > 0 ? T.accent : (T.accentAlt || T.muted);
         ctx.lineWidth = d.v1 === topVal ? 2 : 1;
-        ctx.strokeRect(bx + 0.5, ry + 0.5, fillW - 1, bh - 1);
+        ctx.strokeRect(startX + 0.5, ry + 0.5, len - 1, bh - 1);
       } else {
-        ctx.fillStyle = d.v1 === topVal ? T.accent : T.darkBar;
-        roundRect(ctx, bx, ry, fillW, bh, barR); ctx.fill();
+        ctx.fillStyle = d.v1 === topVal && d.v1 > 0 ? T.accent : T.darkBar;
+        roundRect(ctx, startX, ry, len, bh, barR); ctx.fill();
       }
     }
 
     ctx.fillStyle = d.v1 === topVal && d.v1 > 0 ? T.accent : T.ink;
     ctx.font = '800 25px Inter, sans-serif';
-    const valX = bx + fillW + 14;
+    // Valeur positive : après la barre ; négative : à droite de l'axe zéro (zone libre)
+    const valX = d.v1 >= 0 ? x0 + len + 14 : x0 + 14;
     ctx.fillText(fmtChartValue(slide, d.v1), valX, ry + bh * 0.74, Math.max(48, cx + cw - valX - 16));
   });
+  if (minV < 0) {
+    // Axe zéro
+    ctx.strokeStyle = T.ink;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x0, cy + padY - 8); ctx.lineTo(x0, cy + ch - padY + 8); ctx.stroke();
+  }
   ctx.restore();
 }
 
 function drawLineChart(ctx, x, y, w, h, slide, T, r) {
   const exec = !!T.isExec;
-  const { cx, cy, cw, ch } = drawChartCard(ctx, x, y, w, h, T, exec ? 0 : r, isDefaultChartSlide(slide));
-  const items = parseChartData(slide).slice(0, 12);
+  const st = chartItemsOrPlaceholder(ctx, x, y, w, h, slide, T, r);
+  if (!st) return;
+  const { cx, cy, cw, ch } = drawChartCard(ctx, x, y, w, h, T, exec ? 0 : r, st.example);
+  const items = st.rows.slice(0, 12);
   // Série longue (12 mois) : étiquettes de valeur seulement aux points remarquables, libellés plus petits
   const dense = items.length > 7;
   const vals = items.map(d => d.v1);
   const iMax = vals.indexOf(Math.max(...vals));
   const iMin = vals.indexOf(Math.min(...vals));
   const showValue = i => !dense || i === 0 || i === items.length - 1 || i === iMax || i === iMin;
-  const maxVal = Math.max(1, ...items.map(d => d.v1)) * 1.15;
+  // Axe zéro adapté : base à 0, étendue sous zéro si une valeur est négative
+  const rawMax = Math.max(0, ...vals), rawMin = Math.min(0, ...vals);
+  const pad = ((rawMax - rawMin) || 1) * 0.15;
+  const maxVal = rawMax > 0 ? rawMax + pad : (rawMin < 0 ? pad * 0.4 : 1);
+  const minVal = rawMin < 0 ? rawMin - pad : 0;
+  const range = maxVal - minVal;
   const padL = 56, padR = 56, padT = 64, padB = 72;
   const gw = cw - padL - padR, gh = ch - padT - padB;
   const gx = cx + padL, gy = cy + padT;
+  const yOf = v => gy + gh - ((v - minVal) / range) * gh;
+  const y0 = yOf(0);
 
   ctx.save();
   for (let k = 0; k <= 4; k++) {
@@ -1724,7 +1754,7 @@ function drawLineChart(ctx, x, y, w, h, slide, T, r) {
 
   const pts = items.map((d, i) => ({
     px: gx + (items.length > 1 ? (gw * i) / (items.length - 1) : gw / 2),
-    py: gy + gh - (d.v1 / maxVal) * gh,
+    py: yOf(d.v1),
     d
   }));
 
@@ -1734,17 +1764,23 @@ function drawLineChart(ctx, x, y, w, h, slide, T, r) {
     grad.addColorStop(0, T.accent);
     grad.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.beginPath();
-    ctx.moveTo(pts[0].px, gy + gh);
+    ctx.moveTo(pts[0].px, y0);
     pts.forEach(p => ctx.lineTo(p.px, p.py));
-    ctx.lineTo(pts[pts.length - 1].px, gy + gh);
+    ctx.lineTo(pts[pts.length - 1].px, y0);
     ctx.closePath();
     ctx.globalAlpha = 0.20;
     ctx.fillStyle = grad;
     ctx.fill();
   }
 
-  // Trend line
+  // Axe zéro visible quand la série passe sous zéro
   ctx.globalAlpha = 1;
+  if (minVal < 0) {
+    ctx.strokeStyle = T.ink;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(gx, y0); ctx.lineTo(gx + gw, y0); ctx.stroke();
+  }
+  // Trend line
   ctx.beginPath();
   pts.forEach((p, i) => { if (i === 0) ctx.moveTo(p.px, p.py); else ctx.lineTo(p.px, p.py); });
   ctx.strokeStyle = T.accent;
@@ -1786,8 +1822,10 @@ function drawLineChart(ctx, x, y, w, h, slide, T, r) {
 
 function drawDonutChart(ctx, x, y, w, h, slide, T, r) {
   const exec = !!T.isExec;
-  const { cx, cy, cw, ch } = drawChartCard(ctx, x, y, w, h, T, exec ? 0 : r, isDefaultChartSlide(slide));
-  const items = parseChartData(slide).slice(0, 5);
+  const st = chartItemsOrPlaceholder(ctx, x, y, w, h, slide, T, r);
+  if (!st) return;
+  const { cx, cy, cw, ch } = drawChartCard(ctx, x, y, w, h, T, exec ? 0 : r, st.example);
+  const items = st.rows.slice(0, 5);
   const sum = Math.max(1, items.reduce((a, b) => a + b.v1, 0));
   const palette = exec
     ? [T.accent, T.accentAlt || '#a9b4c2', T.muted, T.secondary || '#86827b', T.line || '#2b2a27']
@@ -2315,7 +2353,23 @@ function drawDiagramFrame(ctx, frame, T, fontCfg, W, M, index, total, titleAlign
   }
 }
 
-export async function renderSlideToCanvas(canvas, slide, index, total, meta = {}) {
+const fontFallbackListeners = new Set();
+/** Abonnement aux échecs de chargement de police pendant un rendu : fn(familles). Renvoie le désabonnement. */
+export function onFontFallback(fn) { fontFallbackListeners.add(fn); return () => fontFallbackListeners.delete(fn); }
+function notifyFontFallback(settings) {
+  const names = typeof failedFontFamilies === 'function' ? failedFontFamilies(settings) : [];
+  fontFallbackListeners.forEach(fn => { try { fn(names); } catch { /* ignoré */ } });
+}
+
+export async function renderSlideToCanvas(canvas, slideIn, index, total, meta = {}) {
+  // Chiffres clés demandés mais pas encore renseignés : un tiret et « à renseigner », jamais une valeur inventée
+  const slide = slideIn?.kpiPending && (kpiFieldPending(slideIn.leftCol) || kpiFieldPending(slideIn.rightCol))
+    ? {
+      ...slideIn,
+      leftCol: kpiFieldPending(slideIn.leftCol) ? `— | ${String(slideIn.leftCol || '').split('|')[1]?.trim() || 'Chiffre clé à renseigner'}` : slideIn.leftCol,
+      rightCol: kpiFieldPending(slideIn.rightCol) ? `— | ${String(slideIn.rightCol || '').split('|')[1]?.trim() || 'Chiffre clé à renseigner'}` : slideIn.rightCol
+    }
+    : slideIn;
   const myToken = (canvasRenderTokens.get(canvas) || 0) + 1;
   canvasRenderTokens.set(canvas, myToken);
 
@@ -2326,8 +2380,11 @@ export async function renderSlideToCanvas(canvas, slide, index, total, meta = {}
   // Paire de polices choisie : fichiers chargés avant le dessin (sinon la mesure du texte serait fausse)
   const fontSettings = meta.fontPair || null;
   const fontsR = resolveFonts(fontSettings);
-  try { await ensureFontsLoaded(fontSettings); } catch { /* polices de repli */ }
+  let fontsOk = true;
+  try { fontsOk = (await ensureFontsLoaded(fontSettings)) !== false; } catch { fontsOk = false; }
   if (canvasRenderTokens.get(canvas) !== myToken) return false;
+  // Police indisponible : le rendu continue avec la police de repli, mais l'échec est signalé (nom de la police)
+  if (!fontsOk) notifyFontFallback(fontSettings);
 
   const isWide = meta.format === '16:9';
   const needsImg = !NON_IMAGE_RENDER_KINDS.has(slide.kind) && !(isWide && slide.kind === 'closing') && !!slide.image;
@@ -2530,7 +2587,7 @@ export async function renderSlideToCanvas(canvas, slide, index, total, meta = {}
       ft.lines.forEach((l, i) => ctx.fillText(l, M, 340 + i * (ft.size * 1.18)));
       ctx.fillStyle = T.isExec ? T.muted : '#CBD5E1';
       ctx.font = '500 32px Inter, sans-serif';
-      wrapText(ctx, slide.caption || 'Répondez en commentaire.', W - M * 2, 2).forEach((l, i) => ctx.fillText(l, M, 550 + i * 48));
+      wrapText(ctx, slide.caption || 'Répondez en commentaire.', W - M * 2, 2).forEach((l, i) => ctx.fillText(l, M, 550 + i * 48, W - M * 2));
       ctx.fillStyle = T.accentLight;
       ctx.font = '600 24px Inter, sans-serif';
       ctx.fillText(meta.tagline || 'Présentation exécutive', M, H - 64, W - M * 2);
@@ -2668,7 +2725,7 @@ export async function renderSlideToCanvas(canvas, slide, index, total, meta = {}
     if (slide.caption) {
       ctx.fillStyle = T.muted;
       ctx.font = '400 32px Inter, sans-serif';
-      wrapText(ctx, slide.caption, W - M * 2, 2).forEach((l, k) => ctx.fillText(l, M, footY + 218 + k * 42));
+      wrapText(ctx, slide.caption, W - M * 2, 2).forEach((l, k) => ctx.fillText(l, M, footY + 218 + k * 42, W - M * 2));
     }
   } else if (slide.kind === 'cover') {
     if (hasCols) {
@@ -2682,7 +2739,7 @@ export async function renderSlideToCanvas(canvas, slide, index, total, meta = {}
     } else if (slide.caption) {
       ctx.fillStyle = T.ink;
       ctx.font = '700 36px Inter, sans-serif';
-      wrapText(ctx, slide.caption, W - M * 2, 2).forEach((l, k) => ctx.fillText(l, M, footY + 94 + k * 46));
+      wrapText(ctx, slide.caption, W - M * 2, 2).forEach((l, k) => ctx.fillText(l, M, footY + 94 + k * 46, W - M * 2));
     }
     ctx.fillStyle = T.ink;
     ctx.font = '700 28px Inter, sans-serif';
@@ -2714,12 +2771,12 @@ export async function renderSlideToCanvas(canvas, slide, index, total, meta = {}
       // Légende sous le visuel : Inter 400, couleur douce (charte), jamais en gras blanc.
       ctx.fillStyle = T.muted;
       ctx.font = '400 34px Inter, sans-serif';
-      wrapText(ctx, slide.caption, W - M * 2, 3).forEach((l, k) => ctx.fillText(l, M, nextY + k * 48));
+      wrapText(ctx, slide.caption, W - M * 2, 3).forEach((l, k) => ctx.fillText(l, M, nextY + k * 48, W - M * 2));
     }
   } else if (slide.caption) {
     ctx.fillStyle = T.muted;
     ctx.font = '400 32px Inter, sans-serif';
-    wrapText(ctx, slide.caption, W - M * 2, 2).forEach((l, k) => ctx.fillText(l, M, footY + 96 + k * 44));
+    wrapText(ctx, slide.caption, W - M * 2, 2).forEach((l, k) => ctx.fillText(l, M, footY + 96 + k * 44, W - M * 2));
   }
   drawAttributionFooter(ctx, slide, T, W, H, M);
   return true;

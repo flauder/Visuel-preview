@@ -7,9 +7,11 @@ const NBSP = '\u00A0';
 
 /* ---------- Lecture CSV ---------- */
 
-/** Séparateur le plus probable (point-virgule en France, virgule, tabulation). */
+/** Séparateur le plus probable (point-virgule en France, virgule, tabulation).
+ * Seul le début du texte est examiné (20 lignes au plus) : aucun découpage du fichier entier. */
 export function detectDelimiter(text) {
-  const sample = String(text || '').split(/\r?\n/).slice(0, 20).filter(Boolean);
+  const head = String(text || '').slice(0, 64 * 1024);
+  const sample = head.split(/\r?\n/, 21).slice(0, 20).filter(Boolean);
   let best = ',', bestScore = -1;
   for (const d of [';', ',', '\t', '|']) {
     const counts = sample.map(l => splitCsvLine(l, d).length);
@@ -38,26 +40,46 @@ function splitCsvLine(line, d) {
   return out;
 }
 
-/** Analyse un texte CSV (guillemets, retours à la ligne entre guillemets) en grille de cellules typées. */
-export function parseCsv(text, { maxRows = 5000, maxCols = 60 } = {}) {
+/** Plafonds CSV : lignes de DONNÉES (l'en-tête n'est pas compté), colonnes et longueur d'une cellule. */
+export const CSV_LIMITS = { maxRows: 5000, maxCols: 60, maxCellChars: 4000 };
+
+/**
+ * Analyse un texte CSV (guillemets, retours à la ligne entre guillemets) en grille de cellules typées.
+ * Les limites s'appliquent pendant la lecture (aucune ligne ni colonne au-delà n'est allouée).
+ * Le tableau renvoyé porte `truncated` (lignes ou colonnes non lues) et `truncatedRows` / `truncatedCols`.
+ * `maxRows` compte les lignes de données : une ligne d'en-tête est lue en plus.
+ */
+export function parseCsv(text, { maxRows = CSV_LIMITS.maxRows, maxCols = CSV_LIMITS.maxCols, maxCellChars = CSV_LIMITS.maxCellChars } = {}) {
   const src = String(text || '').replace(/^\uFEFF/, '');
   const d = detectDelimiter(src);
   const rows = [];
-  let row = [], cur = '', q = false;
-  const pushCell = () => { row.push(cur); cur = ''; };
+  const limit = maxRows + 1; // + en-tête
+  let row = [], cur = '', q = false, colsCut = false, i = 0;
+  const pushCell = () => {
+    if (row.length < maxCols) row.push(cur.length > maxCellChars ? cur.slice(0, maxCellChars) : cur);
+    else colsCut = true;
+    cur = '';
+  };
   const pushRow = () => { pushCell(); rows.push(row); row = []; };
-  for (let i = 0; i < src.length && rows.length < maxRows; i++) {
+  for (; i < src.length && rows.length < limit; i++) {
     const ch = src[i];
     if (q) {
-      if (ch === '"') { if (src[i + 1] === '"') { cur += '"'; i++; } else q = false; }
-      else cur += ch;
+      if (ch === '"') { if (src[i + 1] === '"') { if (cur.length < maxCellChars) cur += '"'; i++; } else q = false; }
+      else if (cur.length < maxCellChars) cur += ch;
     } else if (ch === '"') q = true;
     else if (ch === d) pushCell();
     else if (ch === '\n' || ch === '\r') { if (ch === '\r' && src[i + 1] === '\n') i++; pushRow(); }
-    else cur += ch;
+    else if (cur.length < maxCellChars) cur += ch;
   }
-  if (cur || row.length) pushRow();
-  return rows.map(r => r.slice(0, maxCols).map(typeCsvCell));
+  if (rows.length < limit && (cur || row.length)) pushRow();
+  const rowsCut = rows.length >= limit && /\S/.test(src.slice(i, i + 65536));
+  const out = rows.map(r => r.map(typeCsvCell));
+  out.truncated = rowsCut || colsCut;
+  out.truncatedRows = rowsCut;
+  out.truncatedCols = colsCut;
+  out.maxRows = maxRows;
+  out.maxCols = maxCols;
+  return out;
 }
 
 const MONTHS = [
@@ -71,25 +93,43 @@ const MONTH_LONG = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juil
 
 const fold = s => String(s ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
 
-/** Nombre écrit à la française ou à l'anglaise : « 1 234,5 », « 1,234.5 », « 12 % », « 1 200 € ». */
+/* Devises reconnues : symbole ou code, avant ou après le nombre. L'unité détectée est conservée telle quelle. */
+const CURRENCY_SUFFIX = [
+  [/(€|eur|euros?)$/i, '€'], [/(\$|usd|dollars?)$/i, '$'], [/(£|gbp)$/i, '£'],
+  [/chf$/i, 'CHF'], [/(¥|jpy)$/i, '¥'], [/cad$/i, 'CAD']
+];
+const CURRENCY_PREFIX = [[/^€/, '€'], [/^(us)?\$/i, '$'], [/^£/, '£'], [/^¥/, '¥'], [/^chf\s*/i, 'CHF']];
+
+/** Nombre écrit à la française ou à l'anglaise : « 1 234,5 », « 1,234.5 », « 12 % », « 1 200 € », « $100 », « −25 ».
+ * Renvoie { n, unit, decimals } : `decimals` = chiffres après la virgule tels qu'écrits (précision conservée). */
 export function parseLocaleNumber(raw) {
-  let s = String(raw ?? '').trim();
+  let s = String(raw ?? '').trim().replace(/[\u2212\u2013]/g, '-');
   if (!s) return null;
   let unit = '';
-  if (/%\s*$/.test(s)) unit = '%';
-  else if (/(€|eur|euros?)\s*$/i.test(s) || /^€/.test(s)) unit = '€';
-  else if (/^\$|\$\s*$/.test(s)) unit = '$';
-  s = s.replace(/^[€$]\s*/, '').replace(/\s*(%|€|eur|euros?|\$)\s*$/i, '');
+  if (/%\s*$/.test(s)) { unit = '%'; s = s.replace(/\s*%\s*$/, ''); }
+  else {
+    for (const [re, u] of CURRENCY_SUFFIX) if (re.test(s)) { unit = u; s = s.replace(re, '').trim(); break; }
+    if (!unit) {
+      // Signe avant le symbole : « -$25 », « −€ 12 »
+      const sign = /^[+-]/.test(s) ? s[0] : '';
+      const body = sign ? s.slice(1).trim() : s;
+      for (const [re, u] of CURRENCY_PREFIX) if (re.test(body)) { unit = u; s = sign + body.replace(re, '').trim(); break; }
+    }
+  }
   let neg = false;
   if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1); }
   s = s.replace(/[\s\u00A0\u202F']/g, '');
-  if (/^[+-]?\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) s = s.replace(/\./g, '').replace(',', '.');
-  else if (/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, '');
-  else s = s.replace(',', '.');
+  let decimals = 0;
+  if (/^[+-]?\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) { decimals = (/,(\d+)$/.exec(s)?.[1] || '').length; s = s.replace(/\./g, '').replace(',', '.'); }
+  else if (/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) { decimals = (/\.(\d+)$/.exec(s)?.[1] || '').length; s = s.replace(/,/g, ''); }
+  else { s = s.replace(',', '.'); decimals = (/\.(\d+)$/.exec(s)?.[1] || '').length; }
   if (!/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(s)) return null;
   const n = Number(s) * (neg ? -1 : 1);
-  return Number.isFinite(n) ? { n, unit } : null;
+  return Number.isFinite(n) ? { n, unit, decimals } : null;
 }
+
+const CURRENCY_FORMAT = { '€': '#,##0 "€"', '$': '"$"#,##0', '£': '"£"#,##0', CHF: '#,##0 "CHF"', '¥': '"¥"#,##0', CAD: '#,##0 "CAD"' };
+const withDecimals = (fmt, d) => (d > 0 ? fmt.replace('#,##0', `#,##0.${'0'.repeat(Math.min(6, d))}`) : fmt);
 
 function parseDateString(s) {
   const t = String(s || '').trim();
@@ -107,8 +147,10 @@ function typeCsvCell(raw) {
   if (iso) return { v: iso, t: 'd' };
   const num = parseLocaleNumber(s);
   if (num) {
-    if (num.unit === '%') return { v: num.n / 100, t: 'n', z: '0%' };
-    return { v: num.n, t: 'n', z: num.unit === '€' ? '#,##0 "€"' : 'General' };
+    // Précision d'origine conservée : « 0,4 % » → format 0.0 % ; devise conservée : « $100 » → format "$"
+    if (num.unit === '%') return { v: num.n / 100, t: 'n', z: num.decimals ? `0.${'0'.repeat(Math.min(6, num.decimals))}%` : '0%' };
+    if (CURRENCY_FORMAT[num.unit]) return { v: num.n, t: 'n', z: withDecimals(CURRENCY_FORMAT[num.unit], num.decimals) };
+    return { v: num.n, t: 'n', z: num.decimals ? `0.${'0'.repeat(Math.min(6, num.decimals))}` : 'General' };
   }
   return { v: s, t: 's' };
 }
@@ -164,14 +206,42 @@ function unitFromFormat(z = '') {
   const f = String(z || '');
   if (/%/.test(f.replace(/"[^"]*"/g, ''))) return '%';
   if (/€|\[\$€|EUR/i.test(f)) return '€';
-  if (/\[\$\$|^\$|"\$"/.test(f)) return '$';
+  if (/£|\[\$£|GBP/i.test(f)) return '£';
+  if (/¥|\[\$¥|JPY/i.test(f)) return '¥';
+  if (/"CHF"|\[\$CHF/i.test(f)) return 'CHF';
+  if (/"CAD"|\[\$CAD/i.test(f)) return 'CAD';
+  if (/\[\$\$|^\$|"\$"|USD/.test(f)) return '$';
   return '';
 }
 
+/** Décimales affichées par un format Excel (pour un pourcentage : décimales du pourcentage, 0.0 % → 1). */
 function decimalsFromFormat(z = '') {
   const f = String(z || '').replace(/"[^"]*"/g, '').split(';')[0];
   const m = /\.(0+)/.exec(f);
   return m ? m[1].length : (/^general$/i.test(f) || !f ? null : 0);
+}
+
+/** Unité explicite donnée par l'en-tête de colonne (« Budget ($) », « CA en USD », « Taux (%) »). */
+function unitFromName(fname) {
+  if (/%|pourcentage/.test(fname)) return '%h';
+  if (/\$|\busd\b|dollar/.test(fname)) return '$';
+  if (/£|\bgbp\b|sterling/.test(fname)) return '£';
+  if (/\bchf\b|franc suisse/.test(fname)) return 'CHF';
+  if (/€|\beur\b|euros?\b/.test(fname)) return '€';
+  return '';
+}
+
+const YEAR_NAME_RE = /\b(annee|annees|an|ans|year|years|exercice|millesime|fy)\b/;
+
+/** Colonne d'années (2022, 2023…) : à proposer comme axe temporel, jamais comme mesure. */
+function isYearColumn(fname, values, index) {
+  if (values.length < 2) return false;
+  if (!values.every(v => Number.isInteger(v) && v >= 1900 && v <= 2100)) return false;
+  if (YEAR_NAME_RE.test(fname)) return true;
+  // Sans nom explicite : première colonne, années consécutives (croissantes ou décroissantes)
+  if (index !== 0) return false;
+  const step = values[1] - values[0];
+  return Math.abs(step) === 1 && values.every((v, i) => i === 0 || v - values[i - 1] === step);
 }
 
 const NON_ADDITIVE_RE = /\b(moyen|moyenne|moy|taux|note|prix|panier|ratio|score|indice|part|pourcentage|marge|delai|duree moyenne|satisfaction|age|temperature|cours)\b/;
@@ -210,7 +280,16 @@ export function detectTables(rows, { sheetName = '' } = {}) {
     }
     pendingTitle = '';
     const t = buildTable(grid, start, end, title, sheetName, tables.length);
-    if (t) tables.push(t);
+    if (t) {
+      // Lecture interrompue par un plafond (lignes ou colonnes) : le tableau qui touche la fin est partiel
+      if (grid.truncated && (end >= grid.length - 1 || grid.truncatedCols)) {
+        t.truncated = true;
+        t.truncatedRows = !!grid.truncatedRows && end >= grid.length - 1;
+        t.truncatedCols = !!grid.truncatedCols;
+        t.maxRows = grid.maxRows || null;
+      }
+      tables.push(t);
+    }
     r = end + 1;
   }
   return tables;
@@ -239,7 +318,7 @@ function buildTable(grid, start, end, title, sheetName, idx) {
   });
   const dataRows = [];
   for (let k = firstRow; k <= end; k++) dataRows.push((grid[k] || []).slice(c0, c1 + 1));
-  const columns = headers.map((name, j) => describeColumn(name, dataRows.map(row => row[j])));
+  const columns = headers.map((name, j) => describeColumn(name, dataRows.map(row => row[j]), j));
   if (!columns.some(c => c.type === 'number')) return null;
   return {
     id: `${sheetName || 'csv'}#${idx}`,
@@ -254,33 +333,43 @@ function buildTable(grid, start, end, title, sheetName, idx) {
   };
 }
 
-function describeColumn(name, cells) {
+function describeColumn(name, cells, index = -1) {
   const kinds = cells.map(cellKind);
   const nonEmpty = kinds.filter(k => k !== 'empty').length || 1;
   const nNum = kinds.filter(k => k === 'num').length;
   const nDate = kinds.filter(k => k === 'date').length;
   const texts = cells.filter((c, i) => kinds[i] === 'text').map(c => String(c.v));
+  const fname = fold(name);
+  const values = cells.filter((c, i) => kinds[i] === 'num').map(c => c.v);
   let type = 'text';
   if (nNum / nonEmpty >= 0.8 && nNum >= 2) type = 'number';
   else if (nDate / nonEmpty >= 0.8) type = 'date';
+  // Années numériques (2022, 2023, 2024) : axe temporel, pas une mesure à additionner
+  if (type === 'number' && nNum === nonEmpty && isYearColumn(fname, values, index)) {
+    return { name, type: 'period', temporal: true, unit: '', decimals: 0, additive: false, share: false, years: true };
+  }
   const periodShare = texts.length ? texts.filter(isPeriodLabel).length / texts.length : 0;
   const temporal = type === 'date' || (type === 'text' && periodShare >= 0.8);
   const formats = cells.filter((c, i) => kinds[i] === 'num').map(c => c.z || '');
-  const fmtUnit = formats.map(unitFromFormat).find(Boolean) || '';
-  const fname = fold(name);
-  let unit = fmtUnit;
-  if (!unit) {
-    if (/€|\beur\b|euros?|\bht\b|\bttc\b|chiffre d.affaires|\bca\b|montant|budget|cout|recette|depense/.test(fname)) unit = '€';
-    else if (/%|pourcentage|\btaux\b/.test(fname)) unit = '%h'; // pourcentage écrit en valeur (12 = 12 %)
+  // Unités des cellules : la devise ou le % écrits dans les cellules priment ; plusieurs unités → aucune (signalé)
+  const fmtUnits = [...new Set(formats.map(unitFromFormat).filter(Boolean))];
+  const mixedUnits = fmtUnits.length > 1;
+  let unit = mixedUnits ? '' : (fmtUnits[0] || '');
+  if (!unit && !mixedUnits) {
+    unit = unitFromName(fname);
+    if (!unit && /\bht\b|\bttc\b|chiffre d.affaires|\bca\b|montant|budget|cout|recette|depense/.test(fname)) unit = '€';
+    else if (!unit && /\btaux\b/.test(fname)) unit = '%h'; // pourcentage écrit en valeur (12 = 12 %)
   }
   const decs = formats.map(decimalsFromFormat).filter(d => d != null);
-  const values = cells.filter((c, i) => kinds[i] === 'num').map(c => c.v);
+  // Décimales : celles du format (Excel) ou de la saisie (CSV) ; sinon déduites des valeurs (pourcentages : ×100)
+  const inferred = inferDecimals(unit === '%' ? values.map(v => v * 100) : values);
   return {
     name,
     type,
     temporal,
     unit,
-    decimals: decs.length ? Math.max(...decs) : inferDecimals(values),
+    mixedUnits,
+    decimals: decs.length ? Math.max(...decs) : inferred,
     additive: type === 'number' && !NON_ADDITIVE_RE.test(fname) && unit !== '%' && unit !== '%h',
     share: SHARE_RE.test(fname)
   };
@@ -288,10 +377,12 @@ function describeColumn(name, cells) {
 
 function inferDecimals(values) {
   let d = 0;
-  for (const v of values.slice(0, 200)) {
-    const s = String(v);
-    const m = /\.(\d+)$/.exec(s);
-    if (m) d = Math.max(d, Math.min(2, m[1].length));
+  for (const v of values.slice(0, 500)) {
+    if (!Number.isFinite(v)) continue;
+    // Représentation courte (évite 0.30000000000000004)
+    const str = String(Number(v.toPrecision(12)));
+    const m = /\.(\d+)$/.exec(str);
+    if (m) d = Math.max(d, Math.min(4, m[1].length));
   }
   return d;
 }
@@ -406,7 +497,7 @@ export function formatValue(v, column = {}, { compact = false } = {}) {
   if (!Number.isFinite(v)) return '';
   const unit = column.unit || '';
   const dec = Number.isFinite(column.decimals) ? column.decimals : 0;
-  if (unit === '%') return `${formatNumberFr(v * 100, Math.max(0, dec - 2))}${NBSP}%`;
+  if (unit === '%') return `${formatNumberFr(v * 100, dec)}${NBSP}%`;
   if (unit === '%h') return `${formatNumberFr(v, dec)}${NBSP}%`;
   const abs = Math.abs(v);
   if (compact && abs >= 1e6) return `${formatNumberFr(v / 1e6, abs >= 1e8 ? 0 : abs >= 1e7 ? 1 : 2)}${NBSP}M${unit || ''}`.trim();
@@ -437,15 +528,15 @@ const cleanLabel = s => String(s ?? '').replace(/[:|=\n\r]/g, ' ').replace(/\s+/
 export function chartScale(points, column = {}) {
   const maxAbs = Math.max(0, ...points.map(p => Math.abs(p.value)));
   const u = column.unit || '';
-  if (u === '%') return { factor: 100, unit: '%', decimals: Math.max(0, (column.decimals ?? 0) - 2) };
+  if (u === '%') return { factor: 100, unit: '%', decimals: column.decimals ?? 0 };
   if (u === '%h') return { factor: 1, unit: '%', decimals: column.decimals ?? 0 };
   if (maxAbs >= 1e7) return { factor: 1e-6, unit: `M${u}`, decimals: 1 };
   if (maxAbs >= 1e4) return { factor: 1e-3, unit: `k${u}`, decimals: 1 };
   return { factor: 1, unit: u, decimals: column.decimals ?? 0 };
 }
 
-/** Lignes « Libellé : valeur » pour le moteur de rendu, avec l'unité d'affichage. */
-export function buildChartData(points, column = {}, kind = 'bar', { temporal = false } = {}) {
+/** Points effectivement représentés par le graphique (même fenêtre que le rendu). */
+export function chartWindow(points, kind = 'bar', { temporal = false } = {}) {
   let pts = points.slice();
   if (kind === 'bar' && !temporal) pts = pts.slice().sort((a, b) => b.value - a.value).slice(0, 6);
   if (kind === 'bar' && temporal) pts = pts.slice(-6);
@@ -455,10 +546,20 @@ export function buildChartData(points, column = {}, kind = 'bar', { temporal = f
     const rest = sorted.slice(4).reduce((a, b) => a + b.value, 0);
     pts = [...sorted.slice(0, 4), { label: 'Autres', value: rest }];
   }
+  return pts;
+}
+
+/** Lignes « Libellé : valeur » pour le moteur de rendu, avec l'unité d'affichage. */
+export function buildChartData(points, column = {}, kind = 'bar', { temporal = false } = {}) {
+  const pts = chartWindow(points, kind, { temporal });
   const sc = chartScale(pts, column);
+  // Précision suffisante : une valeur non nulle n'est jamais arrondie à 0 (ex. 0,04 % avec un format 0 %)
+  let dec = sc.decimals;
+  const roundsToZero = d => pts.some(p => p.value !== 0 && Math.round(p.value * sc.factor * 10 ** d) === 0);
+  while (dec < 4 && roundsToZero(dec)) dec++;
   const short = kind === 'line' && pts.length > 7;
   const lines = pts.map(p => {
-    const v = Math.round(p.value * sc.factor * 10 ** sc.decimals) / 10 ** sc.decimals;
+    const v = Math.round(p.value * sc.factor * 10 ** dec) / 10 ** dec;
     return `${cleanLabel(shortPeriodLabel(p.label, { short })) || '—'} : ${v}`;
   });
   return { chartData: lines.join('\n'), chartUnit: sc.unit, count: pts.length };
@@ -484,6 +585,14 @@ export function analyzeColumn(table, { labelCol, valueCol } = {}) {
   const temporal = !!labelColumn.temporal;
   const { points, totalRow } = extractSeries(table, labelCol, valueCol);
   if (points.length < 2) return null;
+  // Fichier tronqué par un plafond de lecture : aucun total ni comptage présenté comme complet
+  const partial = !!table.truncated;
+  const partialNote = partial
+    ? `Fichier tronqué : ${table.truncatedRows && table.maxRows ? `seules les ${formatNumberFr(table.maxRows)} premières lignes ont été lues` : 'colonnes au-delà de la limite non lues'} ; chiffres partiels.`
+    : '';
+  const warnings = [];
+  if (partialNote) warnings.push(partialNote);
+  if (col.mixedUnits) warnings.push(`Unités différentes dans la colonne « ${col.name} » : valeurs affichées sans unité.`);
   const stats = computeStats(points, { additive: col.additive, temporal });
   const chart = chooseChart({ points, column: col, temporal });
   const fmt = v => formatValue(v, col);
@@ -492,6 +601,7 @@ export function analyzeColumn(table, { labelCol, valueCol } = {}) {
   const by = lc(labelColumn.name || '');
   const rate = col.unit === '%' || col.unit === '%h';
   const evo = rate ? formatPointDelta(stats.delta, col) : formatPct(stats.deltaPct);
+  const totalWord = partial ? `total partiel (${formatNumberFr(stats.n)} lignes lues)` : 'total';
   const lines = [];
   const facts = [];
   if (chart === 'donut') {
@@ -503,8 +613,8 @@ export function analyzeColumn(table, { labelCol, valueCol } = {}) {
     lines.push(`Première part : ${top.label} (${share})`);
   } else {
     if (stats.total != null) {
-      lines.push(`${what} : total ${fmt(stats.total)}, moyenne ${fmt(stats.mean)} par ${by || 'ligne'}`);
-      facts.push({ value: fmtC(stats.total), label: `${what}, total` });
+      lines.push(`${what} : ${totalWord} ${fmt(stats.total)}, moyenne ${fmt(stats.mean)} par ${by || 'ligne'}`);
+      facts.push({ value: fmtC(stats.total), label: `${what}, ${partial ? 'total partiel' : 'total'}` });
     } else {
       lines.push(`${what} : moyenne ${fmt(stats.mean)}`);
       facts.push({ value: fmt(stats.mean), label: `${what}, moyenne` });
@@ -518,20 +628,32 @@ export function analyzeColumn(table, { labelCol, valueCol } = {}) {
     if (temporal && stats.n >= 3) lines.push(`Tendance : ${stats.trend}`);
     if (!temporal) facts.push({ value: fmtC(stats.max.value), label: `${stats.max.label}, en tête` });
   }
+  if (partialNote) lines.push(partialNote);
 
   const { chartData, chartUnit } = buildChartData(points, col, chart, { temporal });
+  // Indicateurs du graphique calculés sur la fenêtre effectivement représentée (ex. 12 dernières périodes)
+  const shown = chartWindow(points, chart, { temporal });
+  const windowed = temporal && chart !== 'donut' && shown.length < points.length;
+  const ws = windowed ? computeStats(shown, { additive: col.additive, temporal }) : stats;
+  const wEvo = windowed ? (rate ? formatPointDelta(ws.delta, col) : formatPct(ws.deltaPct)) : evo;
+  const windowNote = windowed ? ` ${shown.length} dernières périodes sur ${points.length}.` : '';
   const ctxTitle = table.title ? table.title : '';
   let chartTitle, chartCaption;
   if (chart === 'donut') {
     chartTitle = by ? `${what} par ${by}` : what;
     chartCaption = `${stats.max.label} en tête : ${facts[0].value}.`;
   } else if (chart === 'line') {
-    chartTitle = `${what}, de ${periodWord(stats.first.label)} à ${periodWord(stats.last.label)}`;
-    chartCaption = `${evo ? `${rate ? 'Variation' : 'Évolution'} ${evo}. ` : ''}Pic : ${fmt(stats.max.value)} (${periodWord(stats.max.label)}).`;
+    chartTitle = `${what}, de ${periodWord(ws.first.label)} à ${periodWord(ws.last.label)}`;
+    chartCaption = `${wEvo ? `${rate ? 'Variation' : 'Évolution'} ${wEvo}. ` : ''}Pic : ${fmt(ws.max.value)} (${periodWord(ws.max.label)}).${windowNote}`;
+  } else if (windowed) {
+    chartTitle = `${what}, de ${periodWord(ws.first.label)} à ${periodWord(ws.last.label)}`;
+    chartCaption = `${ws.max.label} en tête avec ${fmt(ws.max.value)}.${windowNote}`;
   } else {
     chartTitle = by ? `${what} par ${by}` : what;
     chartCaption = `${stats.max.label} en tête avec ${fmt(stats.max.value)}${stats.n > 6 ? ` (6 premiers sur ${stats.n})` : ''}.`;
   }
+  if (partial) chartCaption += ' Données partielles (fichier tronqué).';
+  const dataWarning = warnings.join(' ');
   const chartSlide = {
     kind: chart,
     title: chartTitle,
@@ -540,7 +662,8 @@ export function analyzeColumn(table, { labelCol, valueCol } = {}) {
     chartUnit,
     dataSource: 'user',
     imagePrompt: '',
-    image: ''
+    image: '',
+    ...(dataWarning ? { dataWarning } : {})
   };
   const slides = [chartSlide];
   if (chart !== 'donut' && facts.length >= 2) {
@@ -552,15 +675,16 @@ export function analyzeColumn(table, { labelCol, valueCol } = {}) {
         : `${what} : ${stats.max.label} en tête`,
       caption: `${ctxTitle ? `${ctxTitle.replace(/[.\s]+$/, '')}. ` : ''}${temporal
         ? `Point haut : ${fmt(stats.max.value)} (${periodWord(stats.max.label)}). Point bas : ${fmt(stats.min.value)} (${periodWord(stats.min.label)}).`
-        : `Moyenne : ${fmt(stats.mean)} sur ${stats.n} ${by || 'lignes'}.`}`,
+        : `Moyenne : ${fmt(stats.mean)} sur ${stats.n} ${by || 'lignes'}.`}${partial ? ' Données partielles (fichier tronqué).' : ''}`,
       leftCol: `${metric[0].value} | ${metric[0].label}`,
       rightCol: `${metric[1].value} | ${metric[1].label}`,
       dataSource: 'user',
       imagePrompt: '',
-      image: ''
+      image: '',
+      ...(dataWarning ? { dataWarning } : {})
     });
   }
-  return { stats, chart, slides, briefLines: lines, facts, points, column: col, labelColumn };
+  return { stats, chart, slides, briefLines: lines, facts, points, column: col, labelColumn, warnings, partial };
 }
 
 /* ---------- Blocs de données dans le brief ---------- */

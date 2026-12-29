@@ -84,7 +84,9 @@
             <button type="button" class="btn btn-ghost btn-sm" id="btn-add-files" data-icon="plus">Ajouter des fichiers</button>
             <input type="file" id="file-sources" class="hidden" multiple>
           </div>
-          <p class="sources-note"><span class="note-ico" data-icon="shield-check" aria-hidden="true"></span>Traitement local, aucun envoi · JPEG, PNG, WebP, PDF, XLSX, CSV</p>
+          <p class="sources-note"><span class="note-ico" data-icon="shield-check" aria-hidden="true"></span>Extraction locale des fichiers, aucun envoi · JPEG, PNG, WebP, PDF, XLSX, CSV</p>
+          <p class="sources-note sources-ai" id="sources-ai-note">Attention : lors de l’analyse, si une clé Gemini est enregistrée, le texte du brief (résumés de fichiers compris) est envoyé à Gemini.</p>
+          <label class="src-check local-only"><input type="checkbox" id="local-only-analysis"> Analyse locale uniquement (le brief n’est jamais envoyé à une IA)</label>
           <ul class="src-list hidden" id="src-list" aria-live="polite"></ul>
           <div class="src-foot hidden" id="src-foot"><button type="button" class="btn btn-quiet btn-sm" id="btn-src-clear" data-icon="trash">Tout retirer</button></div>
         </section>
@@ -197,6 +199,7 @@
         <button type="button" class="btn btn-accent" id="btn-generate-all" data-icon="sparkles">Générer les visuels et ouvrir le Studio</button>
       </div>
     </div>
+    <div id="stage2-status" class="status-banner hidden" role="status" aria-live="polite"></div>
     <div id="sb-list" class="sb-list"></div>
   </section>
 
@@ -307,11 +310,11 @@
               <div class="opts-grid mt-0">
                 <div>
                   <label class="field-label" for="edit-left">Chiffre · colonne 1</label>
-                  <input id="edit-left" class="txt" type="text" placeholder="45 min | Sans agent">
+                  <input id="edit-left" class="txt" type="text" placeholder="Valeur | libellé (à renseigner)">
                 </div>
                 <div>
                   <label class="field-label" for="edit-right">Chiffre · colonne 2</label>
-                  <input id="edit-right" class="txt" type="text" placeholder="15 min | Avec agent">
+                  <input id="edit-right" class="txt" type="text" placeholder="Valeur | libellé (à renseigner)">
                 </div>
               </div>
 
@@ -627,6 +630,7 @@
       <label class="field-label" for="pexels-key-input">Pexels (gratuite, banque de photos)</label>
       <input id="pexels-key-input" class="txt" type="password" autocomplete="off" placeholder="Créez-la sur pexels.com/api">
     </div>
+    <label class="src-check bg-ai"><input type="checkbox" id="bg-ai-allowed"> Autoriser les générations IA en arrière-plan (directions non affichées, facturées par votre fournisseur)</label>
     <div class="row-end">
       <button type="button" class="btn btn-quiet btn-sm" id="btn-clear-key">Effacer</button>
       <button type="submit" value="save" class="btn btn-accent btn-sm">Enregistrer</button>

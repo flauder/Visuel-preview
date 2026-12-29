@@ -4,6 +4,7 @@
 import { processFile, listImports, saveImport, deleteImport, galleryOf, kindOfFile, ACCEPT_ATTR, MAX_IMPORTS } from './imports.js';
 import { analyzeColumn, dataBlockHeader, buildDataBlock, upsertBlock, splitDataBlocks, insertDataSlides } from './engine/tabular.js';
 import { assignPhotos } from './engine/photo.js';
+import { MAX_IMPORTED_SLIDES } from './engine/normalize.js';
 
 const TYPE_LABEL = { image: 'Photo', heic: 'Photo', pdf: 'PDF', xlsx: 'Excel', csv: 'CSV', xls: 'Excel', other: 'Fichier' };
 const TYPE_ICON = { image: 'image', heic: 'image', pdf: 'file-text', xlsx: 'file-spreadsheet', csv: 'file-spreadsheet', xls: 'file-spreadsheet', other: 'file-up' };
@@ -80,7 +81,11 @@ function cardBody(rec) {
     const p = rec.pdf;
     const figs = (p.figures || []).slice(0, 5).map(f => `<span class="src-fig" title="${esc(f.label)}"><b>${esc(f.value)}</b></span>`).join('');
     const imgs = (p.images || []).length ? ` · ${p.images.length} image${p.images.length > 1 ? 's' : ''} dans la galerie` : '';
-    return `<p class="src-sum">${esc(rec.summary)}</p>
+    // Lecture limitée aux premières pages : dit explicitement ce qui n'a pas été lu
+    const cut = p.readPages && p.pages > p.readPages
+      ? `<p class="src-warn" role="alert">${esc(`${p.readPages} pages analysées sur ${p.pages} : les pages ${p.readPages + 1} à ${p.pages} (dont une éventuelle conclusion) ne sont pas lues. Pour les analyser, enregistrez ces pages dans un PDF séparé et importez-le.`)}</p>` : '';
+    const skipped = p.skippedImages ? `<p class="src-warn">${esc(`${p.skippedImages} image${p.skippedImages > 1 ? 's' : ''} trop grande${p.skippedImages > 1 ? 's' : ''} ignorée${p.skippedImages > 1 ? 's' : ''} (mémoire du navigateur préservée).`)}</p>` : '';
+    return `<p class="src-sum">${esc(rec.summary)}</p>${cut}${skipped}
       ${p.title ? `<p class="src-title">« ${esc(p.title)} »</p>` : ''}
       ${figs ? `<div class="src-row src-figs">${figs}</div>` : ''}
       <div class="src-actions"><button type="button" class="src-link" data-act="pdf-brief" data-id="${esc(rec.id)}">Remettre le résumé dans le brief</button><span class="src-hint">${p.scanned ? 'Texte rare : PDF scanné, aucune lecture d’image (OCR) n’est faite.' : `Brief construit à partir du texte du PDF${imgs}.`}</span></div>`;
@@ -98,7 +103,13 @@ function cardBody(rec) {
     const facts = analyses.flatMap(a => a.facts.slice(0, 2).map(f => `<span class="src-fig" title="${esc(f.label)}"><b>${esc(f.value)}</b><small>${esc(f.label)}</small></span>`)).slice(0, 4).join('');
     const charts = analyses.map(a => `${CHART_LABEL[a.chart]} · ${esc(a.column.name)}`).join(' · ');
     const nSlides = analyses.reduce((n, a) => n + a.slides.length, 0);
-    return `<p class="src-sum">${esc(rec.summary)}</p>
+    // Avertissements visibles avant toute exploitation : lecture tronquée, unités mêlées
+    const warns = [...new Set([
+      ...(t?.truncated ? [t.truncatedRows && t.maxRows ? `Fichier tronqué : seules les ${Number(t.maxRows).toLocaleString('fr-FR')} premières lignes ont été lues. Totaux et moyennes sont partiels.` : 'Fichier tronqué : colonnes au-delà de la limite non lues.'] : []),
+      ...analyses.flatMap(a => a.warnings || []).filter(w => !/^Fichier tronqué/.test(w))
+    ])];
+    const warnHtml = warns.map(w => `<p class="src-warn" role="alert">${esc(w)}</p>`).join('');
+    return `<p class="src-sum">${esc(rec.summary)}</p>${warnHtml}
       <div class="src-selects">
         ${tb.sheets.length > 1 || rec.type === 'xlsx' ? `<label class="src-sel"><span>Feuille</span><select class="txt select-compact" data-act="sheet" data-id="${esc(rec.id)}">${sheetOpts}</select></label>` : ''}
         ${tables.length > 1 ? `<label class="src-sel"><span>Tableau</span><select class="txt select-compact" data-act="table" data-id="${esc(rec.id)}">${tableOpts}</select></label>` : ''}
@@ -223,7 +234,8 @@ async function onListAction(e) {
   } else if (act === 'insert' && e.type === 'click') {
     const slides = tableAnalyses(rec).flatMap(a => a.slides);
     const n = D.insertSlidesNow(slides);
-    D.setStatus('stage1-status', `${n} slide${n > 1 ? 's' : ''} de données insérée${n > 1 ? 's' : ''} dans les trois directions.`, 'ok');
+    const left = slides.length - n;
+    D.setStatus('stage1-status', `${n} slide${n > 1 ? 's' : ''} de données insérée${n > 1 ? 's' : ''} dans les trois directions.${left > 0 ? ` ${left} non insérée${left > 1 ? 's' : ''} : limite de ${MAX_IMPORTED_SLIDES} pages.` : ''}`, left > 0 ? 'err' : 'ok');
     return;
   } else return;
   syncTableBrief(rec);
@@ -262,9 +274,11 @@ export function prepareAnalysis(idea) {
   return { text: text || fallback, dataSlides };
 }
 
-export function withDataSlides(slides, dataSlides, normalize, directionId = '') {
+export function withDataSlides(slides, dataSlides, normalize, directionId = '', max = MAX_IMPORTED_SLIDES) {
   if (!dataSlides.length) return slides;
-  const prepared = dataSlides.map(s => normalize({ ...s, ...(directionId ? { directionId } : {}) }));
+  // Limite commune de pages : un deck plus long ne pourrait plus être rouvert
+  const room = Math.max(0, max - (slides?.length || 0));
+  const prepared = dataSlides.slice(0, room).map(s => normalize({ ...s, ...(directionId ? { directionId } : {}) }));
   return insertDataSlides(slides, prepared);
 }
 

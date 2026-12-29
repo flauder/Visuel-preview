@@ -182,12 +182,20 @@ export function parseSheet(xml, shared = [], styles = [], { date1904 = false, ma
   const rowRe = /<row\b([^>]*?)\/>|<row\b([^>]*)>([\s\S]*?)<\/row>/g;
   let rm;
   let implicitRow = 0;
+  let rowsCut = false, colsCut = false;
+  // maxRows compte les lignes de données : la ligne d'en-tête est lue en plus
+  const rowLimit = maxRows + 1;
   while ((rm = rowRe.exec(data))) {
     const rAttrs = rm[1] ?? rm[2] ?? '';
     const rAttr = attr(` ${rAttrs}`, 'r');
     const r = rAttr ? Number(rAttr) - 1 : implicitRow;
     implicitRow = r + 1;
-    if (r >= maxRows) break;
+    if (r >= rowLimit) {
+      // Lignes au-delà du plafond : signalées seulement si elles contiennent une valeur
+      if (/<v\b|<is\b/.test(rm[3] || '')) rowsCut = true;
+      if (rowsCut) break;
+      continue;
+    }
     const body = rm[3] || '';
     const cellRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
     let cm;
@@ -198,7 +206,7 @@ export function parseSheet(xml, shared = [], styles = [], { date1904 = false, ma
       const ref = attr(a, 'r');
       const c = ref ? colIndex(ref) : implicitCol;
       implicitCol = c + 1;
-      if (c >= maxCols) continue;
+      if (c >= maxCols) { if (/<v\b|<is\b/.test(cm[2] || '')) colsCut = true; continue; }
       const t = attr(a, 't') || 'n';
       const s = Number(attr(a, 's') || 0);
       const z = styles[s] || 'General';
@@ -219,6 +227,12 @@ export function parseSheet(xml, shared = [], styles = [], { date1904 = false, ma
     rows[r] = row;
   }
   for (let i = 0; i < rows.length; i++) if (!rows[i]) rows[i] = [];
+  // Lecture partielle signalée (jamais de statistiques présentées comme complètes)
+  rows.truncated = rowsCut || colsCut;
+  rows.truncatedRows = rowsCut;
+  rows.truncatedCols = colsCut;
+  rows.maxRows = maxRows;
+  rows.maxCols = maxCols;
   return rows;
 }
 

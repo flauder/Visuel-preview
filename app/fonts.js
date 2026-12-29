@@ -4,6 +4,7 @@ import { FONT_PAIRS, getFontPair, normalizeFontSettings, resolveFonts, filesForS
 
 const BASE = new URL('../fonts/', import.meta.url).href;
 const faces = new Map(); // fichier → Promise<boolean>
+const failed = new Map(); // fichier → famille (dernier chargement en échec)
 
 function hasFontApi() {
   return typeof document !== 'undefined' && !!document.fonts && typeof FontFace === 'function';
@@ -19,10 +20,12 @@ function loadFile(f) {
       });
       document.fonts.add(face);
       await face.load();
+      failed.delete(f.file);
       return true;
     } catch (e) {
       console.warn('[polices] fichier indisponible', f.file, e?.message || e);
       faces.delete(f.file);
+      failed.set(f.file, f.family);
       return false;
     }
   })();
@@ -44,6 +47,12 @@ export function ensureFontsLoaded(settings) {
     }));
   }
   return ready.get(key);
+}
+
+/** Familles de la paire dont un fichier n'a pas pu être chargé (dernier essai), pour un message précis. */
+export function failedFontFamilies(settings) {
+  const s = normalizeFontSettings(settings);
+  return [...new Set(filesForSettings(s).filter(f => failed.has(f.file)).map(f => f.family))];
 }
 
 /** Les fichiers de cette paire sont-ils déjà chargés (aucune attente nécessaire) ? */

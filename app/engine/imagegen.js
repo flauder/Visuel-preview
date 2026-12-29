@@ -303,3 +303,20 @@ export function buildCompactPrompt(slide = {}, concept = {}, bible = buildStyleB
   const room = Math.max(60, 220 - tail.length);
   return (scene.length > room ? scene.slice(0, room).replace(/\s+\S*$/, '') : scene) + tail;
 }
+
+/**
+ * Verdict du vérificateur d'image (Gemini) : un contrôle présent n'est pas une acceptation.
+ * @param {null|{score:number, hasBrand?:boolean, hasChild?:boolean, contradictsText?:boolean}} check
+ * @returns {{checked:boolean, accepted:boolean, verified:boolean, reasons:string[], score:number|null}}
+ */
+export function imageVerdict(check, { minScore = 7 } = {}) {
+  if (!check || typeof check !== 'object') return { checked: false, accepted: true, verified: false, reasons: [], score: null };
+  const reasons = [];
+  const score = Number(check.score);
+  if (check.hasBrand) reasons.push('marque visible');
+  if (check.hasChild) reasons.push('enfant visible');
+  if (check.contradictsText) reasons.push('contredit le texte');
+  if (!Number.isFinite(score) || score < minScore) reasons.push(`score ${Number.isFinite(score) ? score : '?'}/10`);
+  const accepted = !reasons.length;
+  return { checked: true, accepted, verified: accepted, reasons, score: Number.isFinite(score) ? score : null };
+}
