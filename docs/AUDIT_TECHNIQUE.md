@@ -4,8 +4,8 @@ Périmètre : branche `feat/studio-v4` (moteur d'images, OpenAI, post, retouche,
 
 | Prio | Anomalie | Statut | Preuve |
 |---|---|---|---|
-| P1 | `IMAGE_MODELS` contenait deux noms de modèles inexistants (`gemini-3.1-flash-lite-image`, `gemini-nano-banana-2.1`) : deux appels perdus avant le vrai modèle | Corrigé : `gemini-3.1-flash-image`, `gemini-3.1-flash-image-preview`, `gemini-2.5-flash-image` (documentation Google) ; repli aussi sur 400 | test `lot0` mis à jour |
-| P1 | Le test `Section 18 Q2` exigeait ce nom inexistant (il validait le défaut) | Corrigé : le test exige le modèle documenté et refuse les noms inventés | `tests/lot0-stabilisation.test.mjs` |
+| P1 | Rectification du 29/12/2026 : le constat du 28/12 qualifiait `gemini-3.1-flash-lite-image` et `gemini-nano-banana-2.1` de noms inventés. C'était une erreur : ils figurent dans la documentation officielle (ai.google.dev/gemini-api/docs/models). `gemini-3.1-flash-image-preview` est en revanche éteint | Corrigé : `gemini-3.1-flash-image`, `gemini-nano-banana-2.1`, `gemini-3.1-flash-lite-image`, puis `gemini-2.5-flash-image` en dernier secours | test `lot0` corrigé |
+| P1 | Le test `Section 18 Q2` refusait à tort ces deux modèles documentés | Corrigé : le test vérifie la liste documentée et refuse les modèles éteints (`gemini-2.0-flash`, `gemini-3.1-flash-image-preview`, `gpt-image-1`, `gpt-image-1.5`) | `tests/lot0-stabilisation.test.mjs` |
 | P1 | Prompts d'image génériques, sans palette, lumière ni cohérence entre slides | Corrigé : bible de style par support + prompt par slide | A1, A2 en navigateur |
 | P2 | `encodeVideo` : plantage si aucune frame n'est produite (`recorder` nul) | Corrigé : erreur explicite | relecture |
 | P2 | Vidéo : rythme cumulatif (`setTimeout` après chaque rendu) qui allonge la durée | Corrigé : échéancier absolu | MP4 de 120 images, 4 s |

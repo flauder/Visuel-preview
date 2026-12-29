@@ -3,7 +3,9 @@
  */
 
 const KEY_STORAGE = 'studio.openaiKey';
-export const OPENAI_IMAGE_MODELS = ['gpt-image-2', 'gpt-image-1.5', 'gpt-image-1'];
+/* Modèles vérifiés le 29/12/2026 (developers.openai.com/api/docs/guides/image-generation et /models/gpt-image-2).
+ * gpt-image-2 est marqué Deprecated : gardé en dernier recours. gpt-image-1 et gpt-image-1.5 sont retirés. */
+export const OPENAI_IMAGE_MODELS = ['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst', 'gpt-image-2'];
 
 export function getOpenAIKey() {
   try { return (localStorage.getItem(KEY_STORAGE) || '').trim(); } catch { return ''; }
@@ -15,6 +17,14 @@ export function setOpenAIKey(val) {
     if (v) localStorage.setItem(KEY_STORAGE, v);
     else localStorage.removeItem(KEY_STORAGE);
   } catch {}
+}
+
+/** Erreur OpenAI typée : kind = auth, quota, bad_request, model, server, network, timeout ; status = code HTTP réel. */
+function typed(kind, status, message) {
+  const e = new Error(message);
+  e.kind = kind;
+  e.status = status;
+  return e;
 }
 
 /** Taille d'image OpenAI la plus proche du ratio demandé. */
@@ -52,7 +62,7 @@ export async function generateImageWithOpenAI(prompt, aspectRatio = '16:9', sign
         err.name = 'AbortError';
         throw err;
       }
-      throw new Error(e?.name === 'AbortError' ? 'Délai dépassé (120 s) lors de la génération OpenAI.' : 'Réseau indisponible pour OpenAI.');
+      throw typed(e?.name === 'AbortError' ? 'timeout' : 'network', 0, e?.name === 'AbortError' ? 'Délai dépassé (120 s) lors de la génération OpenAI.' : 'Réseau indisponible pour OpenAI.');
     } finally {
       clearTimeout(timer);
       if (signal) signal.removeEventListener('abort', onAbort);
@@ -63,13 +73,14 @@ export async function generateImageWithOpenAI(prompt, aspectRatio = '16:9', sign
       const low = detail.toLowerCase();
       const modelIssue = res.status === 404 || (res.status === 400 && /model/.test(low));
       if (modelIssue && i < OPENAI_IMAGE_MODELS.length - 1) {
-        lastErr = new Error(`Modèle OpenAI indisponible (${model}).`);
+        lastErr = typed('model', res.status, `Modèle OpenAI indisponible (${model}, ${res.status}).`);
         continue;
       }
-      if (res.status === 401) throw new Error('Clé OpenAI invalide (401).');
-      if (res.status === 429 || /quota|billing/.test(low)) throw new Error('Quota ou facturation OpenAI (429).');
-      if (res.status === 403) throw new Error('Accès OpenAI refusé (403) : vérification de l’organisation peut-être requise.');
-      throw new Error(`Erreur image OpenAI (${res.status}).`);
+      if (res.status === 401) throw typed('auth', 401, 'Clé OpenAI invalide (401).');
+      if (res.status === 429 || /quota|billing/.test(low)) throw typed('quota', res.status, `Quota ou facturation OpenAI (${res.status}).`);
+      if (res.status === 403) throw typed('auth', 403, 'Accès OpenAI refusé (403) : vérification de l’organisation peut-être requise.');
+      if (res.status === 400) throw typed('bad_request', 400, `Requête refusée par OpenAI (400)${detail ? ` : ${detail.slice(0, 200)}` : ''}.`);
+      throw typed('server', res.status, `Erreur image OpenAI (${res.status}).`);
     }
     const data = await res.json();
     const b64 = data?.data?.[0]?.b64_json;

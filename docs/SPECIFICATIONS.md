@@ -16,7 +16,7 @@ Références de qualité : `docs/reference/` (carrousel « Un chatbot répond. U
 | Constat | Conséquence |
 |---|---|
 | Les prompts d'image sont génériques (« refined editorial art direction ») : aucune palette, aucune lumière, aucun texte dans l'image, aucune cohérence entre slides | C'est la cause principale de l'écart avec la référence |
-| `IMAGE_MODELS` contient des noms de modèles inexistants (`gemini-3.1-flash-lite-image`, `gemini-nano-banana-2.1`) | Deux appels 404 perdus avant le modèle réel |
+| Liste `IMAGE_MODELS` à aligner sur la documentation officielle (rectifié le 29/12/2026 : `gemini-3.1-flash-lite-image` et `gemini-nano-banana-2.1` sont des modèles documentés, pas des noms inventés) | Replis inutiles sur des modèles éteints |
 | Aucun fournisseur OpenAI | Une seule source d'images IA avec clé |
 | Pas de texte de post, pas d'animation, pas de plaquette, pas de retouche en langage naturel, pas d'import de marque | Capacités demandées absentes |
 
@@ -28,7 +28,7 @@ Références de qualité : `docs/reference/` (carrousel « Un chatbot répond. U
 | F2 | Prompt par slide = scène concrète du concept + texte court intégré (4 mots au plus, en français, entre guillemets) + bible + interdits | `imagegen.js` | P1 |
 | F3 | Chaîne de fournisseurs : Gemini (clé) → OpenAI (clé) → Pollinations (sans clé, 1 image / 45 s) ; banque de photos en dernier recours sans clé | `imagegen.js`, `app/openai.js` | P1 |
 | F4 | Régénérer l'image d'une slide avec une consigne (« plus chaleureux », « vue de dessus »…) | `imagegen.js`, `main.js` | P1 |
-| F5 | Modèles Gemini corrigés : `gemini-3.1-flash-image`, `gemini-3.1-flash-image-preview`, `gemini-2.5-flash-image` ; OpenAI : `gpt-image-2`, `gpt-image-1.5`, `gpt-image-1` (repli sur 404) | `gemini.js`, `openai.js` | P1 |
+| F5 | Modèles vérifiés le 29/12/2026 dans la documentation officielle. Gemini texte : `gemini-3.6-flash`, `gemini-3.8-flash`, `gemini-3.5-flash-lite` ; Gemini image : `gemini-3.1-flash-image`, `gemini-nano-banana-2.1`, `gemini-3.1-flash-lite-image` (dernier secours `gemini-2.5-flash-image`) ; OpenAI : `gpt-image-2.5-flare`, `gpt-image-2.5-sunburst`, `gpt-image-2` (déprécié). Repli sur 404 ou 400 « modèle » ; erreurs typées (clé, quota, code réel) | `gemini.js`, `openai.js` | P1 |
 | F6 | Texte du post LinkedIn (accroche, corps, question, hashtags), local ou Gemini, copiable | `app/engine/post.js` | P1 |
 | F7 | Animation d'une slide : apparition, comptage des chiffres, zoom lent ; export MP4 ou WebM (MediaRecorder) et GIF (encodeur local) | `app/engine/animate.js`, `app/animation.js`, `vendor/gifenc.esm.js` | P2 |
 | F8 | GIF humoristique en trois temps (situation, rebondissement, chute) | `animate.js`, `animation.js` | P2 |

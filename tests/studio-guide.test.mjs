@@ -113,6 +113,7 @@ test('service worker : toutes les entrées sont présentes',()=>{
   if(path==='./')continue;
   assert.ok(existsSync(resolve(root,path.slice(2))),path+' introuvable');
  }
- assert.ok(CORE.includes('./studio-guide.html'));
+ // 29/12/2026 (audit, point 17) : l'ancien parcours guidé n'est plus précaché (non utilisé par index.html)
+ assert.ok(!CORE.includes('./studio-guide.html'));
  assert.ok(OPTIONAL.includes('./vendor/jspdf.umd.min.js'));
 });

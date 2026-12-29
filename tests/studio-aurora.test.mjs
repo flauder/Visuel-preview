@@ -51,7 +51,9 @@ test('no external API calls in the guided client',()=>{
 });
 test('service worker includes Aurora styling and mobile entry point',()=>{
  assert.match(sw,/const VERSION='studio-editorial-v\d+\.\d+'/);
- for(const path of ['studio-aurora.css','studio-guide.html','studio-guide.js','studio-cinema.js','studio-mobile.js'])assert.ok(sw.includes("'./"+path+"'"),path);
+ // 29/12/2026 (audit, point 17) : ces anciens prototypes ne sont utilisés ni par index.html ni par
+ // demos.html ; ils ne sont plus précachés (fichiers conservés dans le dépôt, servis en ligne).
+ for(const path of ['studio-aurora.css','studio-guide.html','studio-guide.js','studio-cinema.js','studio-mobile.js'])assert.ok(!sw.includes("'./"+path+"'"),path);
  assert.equal(JSON.parse(file('studio-mobile.webmanifest')).start_url,'./studio-guide.html');
 });
 test('all assets required by the base shell exist',()=>{

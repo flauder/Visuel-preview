@@ -11,8 +11,92 @@ import { familyToKind, hasCycleSteps, resolvePalette } from './engine/layout.js'
 
 const KEY_STORAGE = 'studio.geminiKey';
 const LEGACY_KEYS = ['studio.da.geminiKey', 'studio.v4.geminiKey', 'studio-executif-gemini-key'];
-const TEXT_MODEL = 'gemini-2.5-flash';
-export const IMAGE_MODELS = ['gemini-3.1-flash-image', 'gemini-3.1-flash-image-preview', 'gemini-2.5-flash-image'];
+/* Modèles vérifiés le 29/12/2026 dans la documentation officielle (ai.google.dev/gemini-api/docs/models
+ * et /deprecations). Éteints, donc jamais utilisés : gemini-2.0-flash, gemini-3.1-flash-image-preview.
+ * gemini-2.5-flash-image n'est gardé qu'en dernier secours (arrêt au plus tôt le 15/03/2027). */
+export const TEXT_MODELS = ['gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+export const IMAGE_MODELS = ['gemini-3.1-flash-image', 'gemini-nano-banana-2.1', 'gemini-3.1-flash-lite-image', 'gemini-2.5-flash-image'];
+const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
+
+/** Erreur Gemini typée : kind = auth (401/403), quota (429), bad_request (400), model (404), server, network, timeout, aborted, format. */
+export class GeminiError extends Error {
+  constructor(kind, status, message, detail = '') {
+    super(message);
+    this.name = kind === 'aborted' ? 'AbortError' : 'GeminiError';
+    this.kind = kind;
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+async function readErrorDetail(res) {
+  try {
+    const j = await res.json();
+    return String(j?.error?.message || j?.error?.status || '').slice(0, 240);
+  } catch { return ''; }
+}
+
+/** Erreur HTTP Gemini vers message clair, avec le vrai code renvoyé. */
+export function geminiHttpError(status, detail = '', what = 'Gemini') {
+  const low = String(detail || '').toLowerCase();
+  if (status === 401 || status === 403 || /api key not valid|api_key_invalid|permission/.test(low)) {
+    return new GeminiError('auth', status, `Clé API ${what} invalide ou refusée (${status}). Vérifiez votre clé dans « Clés IA ».`, detail);
+  }
+  if (status === 429 || /quota|resource_exhausted/.test(low)) {
+    return new GeminiError('quota', status, `Quota ${what} atteint (${status}). Patientez une minute et réessayez.`, detail);
+  }
+  if (/billing|facturation/.test(low)) {
+    return new GeminiError('quota', status, `Facturation requise sur ce compte Google AI Studio (${status}).`, detail);
+  }
+  if (status === 404) return new GeminiError('model', status, `Modèle ${what} indisponible (${status}).`, detail);
+  if (status === 400) return new GeminiError('bad_request', status, `Requête refusée par ${what} (${status})${detail ? ` : ${detail}` : ''}.`, detail);
+  return new GeminiError('server', status, `Erreur ${what} (${status}).`, detail);
+}
+
+/** Modèle absent ou retiré : on passe au suivant de la liste (404, ou 400 qui parle du modèle). */
+function isModelIssue(status, detail) {
+  return status === 404 || (status === 400 && /model|not found|not supported|unsupported/i.test(String(detail || '')));
+}
+
+/** Appel generateContent sur la chaîne de modèles texte, erreurs typées (jamais null silencieux). */
+export async function geminiGenerate(body, { signal = null, timeoutMs = 30000, models = TEXT_MODELS, fetchImpl = null, key = null } = {}) {
+  const apiKey = key || getGeminiKey();
+  if (!apiKey) throw new GeminiError('auth', 0, 'Ajoutez votre clé Gemini dans « Clés IA ».');
+  const doFetch = fetchImpl || globalThis.fetch;
+  let lastErr = null;
+  for (let i = 0; i < models.length; i++) {
+    const linked = createLinkedAbort(timeoutMs, signal);
+    let res;
+    try {
+      res = await doFetch(`${GEMINI_BASE}${models[i]}:generateContent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+        body: JSON.stringify(body),
+        signal: linked.signal
+      });
+    } catch (e) {
+      if (linked.isExternalAbort()) throw new GeminiError('aborted', 0, 'Requête annulée.');
+      if (e?.name === 'AbortError') throw new GeminiError('timeout', 0, `Délai dépassé (${Math.round(timeoutMs / 1000)} s) : Gemini met trop de temps à répondre.`);
+      throw new GeminiError('network', 0, 'Réseau indisponible : Gemini injoignable.');
+    } finally {
+      linked.cleanup();
+    }
+    if (!res.ok) {
+      const detail = await readErrorDetail(res);
+      const err = geminiHttpError(res.status, detail);
+      if (isModelIssue(res.status, detail) && err.kind !== 'auth' && i < models.length - 1) { lastErr = err; continue; }
+      throw err;
+    }
+    let data;
+    try { data = await res.json(); } catch { throw new GeminiError('format', res.status, 'Réponse Gemini illisible.'); }
+    return data;
+  }
+  throw lastErr || new GeminiError('model', 404, 'Aucun modèle Gemini disponible.');
+}
+
+function geminiText(data) {
+  return data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+}
 const CORS_IMAGE_HOSTS = new Set(['images.pexels.com', 'api.openverse.org', 'upload.wikimedia.org', 'image.pollinations.ai']);
 
 function createLinkedAbort(ms, externalSignal) {
@@ -145,35 +229,12 @@ ${pageRules}
     ? `Sujet initial :\n${idea}\n\nPlan actuel :\n${JSON.stringify(currentSlides.map(s => ({ kind: s.kind, title: s.title, caption: s.caption })))}\n\nAjustement demandé :\n${refineNote}`
     : `Idée de l'utilisateur :\n${idea}`;
 
-  async function fetchWithTimeout(url, options, ms = 35000) {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), ms);
-    try {
-      return await fetch(url, { ...options, signal: ctrl.signal });
-    } catch (e) {
-      if (e.name === 'AbortError') throw new Error('Délai dépassé : Gemini met trop de temps à répondre.');
-      throw e;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  const res = await fetchWithTimeout(`https://generativelanguage.googleapis.com/v1beta/models/${TEXT_MODEL}:generateContent`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: sys }] },
-      contents: [{ parts: [{ text: userMsg }] }],
-      generationConfig: { responseMimeType: 'application/json', temperature: 0.7 }
-    })
-  }, 35000);
-  if (!res.ok) {
-    if (res.status === 429) throw new Error('Quota gratuit Gemini atteint (429). Patientez une minute et réessayez.');
-    if (res.status === 401 || res.status === 403) throw new Error('Clé API Gemini invalide ou refusée (' + res.status + ').');
-    throw new Error('Erreur Gemini (' + res.status + ').');
-  }
-  const data = await res.json();
-  const text = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+  const data = await geminiGenerate({
+    systemInstruction: { parts: [{ text: sys }] },
+    contents: [{ parts: [{ text: userMsg }] }],
+    generationConfig: { responseMimeType: 'application/json', temperature: 0.7 }
+  }, { timeoutMs: 35000, key });
+  const text = geminiText(data);
   const match = text.match(/\{[\s\S]*\}/);
   if (!match) throw new Error('Format JSON inattendu renvoyé par Gemini.');
   const parsed = safeJsonParse(match[0], 'Réponse DA Gemini');
@@ -210,7 +271,7 @@ export async function generateImageWithGemini(prompt, signal = null, aspectRatio
       const generationConfig = model === 'gemini-2.5-flash-image'
         ? { responseModalities: ['IMAGE'] }
         : { responseModalities: ['IMAGE', 'TEXT'], imageConfig: { aspectRatio: safeRatio } };
-      res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      res = await fetch(`${GEMINI_BASE}${model}:generateContent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
         body: JSON.stringify({
@@ -231,26 +292,15 @@ export async function generateImageWithGemini(prompt, signal = null, aspectRatio
       linked.cleanup();
     }
 
-    if ((res.status === 404 || res.status === 400) && i < IMAGE_MODELS.length - 1) {
-      lastErr = new Error(`Modèle image indisponible (${model}, 404).`);
-      continue;
-    }
     if (!res.ok) {
-      let detail = '';
-      try {
-        const errJson = await res.json();
-        detail = String(errJson?.error?.message || '').toLowerCase();
-      } catch {}
-      if (res.status === 429 || detail.includes('quota')) {
-        throw new Error('Quota Gemini atteint (429 / quota). Patientez une minute ou utilisez la photothèque gratuite.');
+      const detail = await readErrorDetail(res);
+      const err = geminiHttpError(res.status, detail, 'image Gemini');
+      // Modèle retiré ou inconnu : modèle suivant (le message garde le vrai code HTTP)
+      if (isModelIssue(res.status, detail) && err.kind !== 'auth' && i < IMAGE_MODELS.length - 1) {
+        lastErr = new GeminiError('model', res.status, `Modèle image indisponible (${model}, ${res.status}).`, detail);
+        continue;
       }
-      if (detail.includes('billing') || detail.includes('facturation')) {
-        throw new Error('Facturation requise sur ce compte Google AI Studio (billing). Utilisez la photothèque gratuite.');
-      }
-      if (res.status === 401 || res.status === 403) {
-        throw new Error('Clé API Gemini invalide ou refusée (' + res.status + '). Vérifiez votre clé.');
-      }
-      throw new Error('Erreur image Gemini (' + res.status + ').');
+      throw err;
     }
 
     const data = await res.json();
@@ -551,25 +601,17 @@ export async function verifyImageWithGemini(imageDataUrl, slideText, signal = nu
   if (!key || !String(imageDataUrl || '').startsWith('data:image/')) return null;
   const m = String(imageDataUrl).match(/^data:(image\/[a-z+]+);base64,(.+)$/i);
   if (!m) return null;
-  const linked = createLinkedAbort(25000, signal);
   try {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${TEXT_MODEL}:generateContent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({
-        contents: [{
-          parts: [
-            { text: `Évalue l'adéquation entre cette image et le texte de slide : "${String(slideText || '').slice(0, 180)}". Vérifie aussi : marque ou logo visible ? enfant visible ? le sens de l'image contredit-il le texte ? Réponds UNIQUEMENT en JSON : {"score":0-10,"hasBrand":false,"hasChild":false,"contradictsText":false,"reason":"...","correctedPrompt":"prompt EN amélioré si rejeté","focal":{"fx":0.5,"fy":0.4}}` },
-            { inlineData: { mimeType: m[1], data: m[2] } }
-          ]
-        }],
-        generationConfig: { responseMimeType: 'application/json', temperature: 0.2 }
-      }),
-      signal: linked.signal
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    const text = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+    const data = await geminiGenerate({
+      contents: [{
+        parts: [
+          { text: `Évalue l'adéquation entre cette image et le texte de slide : "${String(slideText || '').slice(0, 180)}". Vérifie aussi : marque ou logo visible ? enfant visible ? le sens de l'image contredit-il le texte ? Réponds UNIQUEMENT en JSON : {"score":0-10,"hasBrand":false,"hasChild":false,"contradictsText":false,"reason":"...","correctedPrompt":"prompt EN amélioré si rejeté","focal":{"fx":0.5,"fy":0.4}}` },
+          { inlineData: { mimeType: m[1], data: m[2] } }
+        ]
+      }],
+      generationConfig: { responseMimeType: 'application/json', temperature: 0.2 }
+    }, { signal, timeoutMs: 25000, key });
+    const text = geminiText(data);
     const match = text.match(/\{[\s\S]*\}/);
     if (!match) return null;
     const parsed = safeJsonParse(match[0], 'Vérification visuelle Gemini');
@@ -587,9 +629,8 @@ export async function verifyImageWithGemini(imageDataUrl, slideText, signal = nu
         : null
     };
   } catch {
+    // Vérification facultative : en cas d'échec (clé, quota, réseau), l'image n'est simplement pas notée
     return null;
-  } finally {
-    linked.cleanup();
   }
 }
 
@@ -949,72 +990,52 @@ export async function generateDeckConceptsWithGemini(slides, context = {}) {
   if (!key || !localDeck.length) return localDeck;
   try {
     const prompt = `Pour chaque slide ci-dessous (public: ${context.audience || 'Dirigeants'}, objectif: ${context.objective || 'expliquer'}), renvoie un JSON {"slides":[[conceptA, conceptB, conceptC], ...]} avec 3 approches distinctes : A=Métaphore visuelle, B=Situation réelle, C=Composition typographique ou pédagogique. Chaque concept contient {approach, scene (EN), visualQuery (2-3 noms EN), imagePrompt (EN), family, hierarchy (array), emotion, why (FR)}.\nSlides:\n${JSON.stringify(localDeck.map(s => ({ title: s.title, caption: s.caption, intent: s.analysis?.intent })))}`;
-    const linked = createLinkedAbort(30000);
-    try {
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${TEXT_MODEL}:generateContent`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { responseMimeType: 'application/json', temperature: 0.7 }
-        }),
-        signal: linked.signal
-      });
-      if (!res.ok) return localDeck;
-      const data = await res.json();
-      const text = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
-      const match = text.match(/\{[\s\S]*\}/);
-      if (!match) return localDeck;
-      const parsed = safeJsonParse(match[0], 'Concepts Gemini');
-      if (!Array.isArray(parsed.slides)) return localDeck;
-      return localDeck.map((slide, idx) => ({
-        ...slide,
-        concepts: mergeGeminiConcepts(slide.concepts, parsed.slides[idx])
-      }));
-    } finally {
-      linked.cleanup();
-    }
+    const data = await geminiGenerate({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: { responseMimeType: 'application/json', temperature: 0.7 }
+    }, { timeoutMs: 30000, key });
+    const text = geminiText(data);
+    const match = text.match(/\{[\s\S]*\}/);
+    if (!match) return localDeck;
+    const parsed = safeJsonParse(match[0], 'Concepts Gemini');
+    if (!Array.isArray(parsed.slides)) return localDeck;
+    return localDeck.map((slide, idx) => ({
+      ...slide,
+      concepts: mergeGeminiConcepts(slide.concepts, parsed.slides[idx])
+    }));
   } catch {
     return localDeck;
   }
 }
 
-/* ---------- V4 : appels texte JSON génériques (post LinkedIn, retouche en langage naturel) ---------- */
-export async function geminiJson(prompt, { timeoutMs = 30000, temperature = 0.6 } = {}) {
+/* ---------- V4 : appels texte JSON génériques (post LinkedIn, retouche en langage naturel) ----------
+ * Les échecs remontent en GeminiError typée (auth 401/403, quota 429, bad_request 400 avec le vrai code,
+ * network, timeout) : l'interface affiche le vrai motif au lieu d'accuser le contenu. Sans clé : null. */
+export async function geminiJson(prompt, { timeoutMs = 30000, temperature = 0.6, fetchImpl = null, signal = null } = {}) {
   const key = getGeminiKey();
   if (!key) return null;
-  const linked = createLinkedAbort(timeoutMs);
+  const data = await geminiGenerate({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature } }, { timeoutMs, fetchImpl, signal, key });
+  const match = geminiText(data).match(/\{[\s\S]*\}/);
+  if (!match) throw new GeminiError('format', 200, 'Réponse Gemini vide ou hors format JSON.');
   try {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${TEXT_MODEL}:generateContent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature } }),
-      signal: linked.signal
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    const text = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
-    const match = text.match(/\{[\s\S]*\}/);
-    return match ? safeJsonParse(match[0], 'Réponse Gemini') : null;
+    return safeJsonParse(match[0], 'Réponse Gemini');
   } catch {
-    return null;
-  } finally {
-    linked.cleanup();
+    throw new GeminiError('format', 200, 'Réponse Gemini illisible (JSON invalide).');
   }
 }
 
-export async function generatePostWithGemini(slides, { tone = 'sobre', audience = 'Dirigeants' } = {}) {
+export async function generatePostWithGemini(slides, { tone = 'sobre', audience = 'Dirigeants', fetchImpl = null } = {}) {
   const deck = (slides || []).map((s, i) => ({ n: i + 1, title: s.title, caption: s.caption, left: s.leftCol, right: s.rightCol }));
   return geminiJson(`Tu es un copywriter LinkedIn francophone haut de gamme. Écris le texte du post qui accompagne ce carrousel, pour le public « ${audience} », ton « ${tone} ».
 Règles : accroche d'une ou deux lignes qui donne envie d'ouvrir le carrousel ; 3 à 6 lignes de corps courtes ; une question finale qui invite au commentaire ; 3 à 5 hashtags. N'utilise AUCUN chiffre qui n'apparaît pas dans le carrousel. Pas d'emoji. Français impeccable.
 Renvoie uniquement {"hook": "...", "body": ["..."], "cta": "...", "hashtags": ["#..."]}.
-Carrousel : ${JSON.stringify(deck)}`);
+Carrousel : ${JSON.stringify(deck)}`, { fetchImpl });
 }
 
-export async function interpretEditWithGemini(instruction, deckSummary) {
+export async function interpretEditWithGemini(instruction, deckSummary, { fetchImpl = null } = {}) {
   return geminiJson(`Traduis la demande de retouche de l'utilisateur en une liste d'actions pour un éditeur de présentations.
 Actions possibles (JSON) : {"type":"setTitle","slide":N,"value":"..."} ; {"type":"setCaption","slide":N,"value":"..."} ; {"type":"setKind","slide":N,"kind":"photo|photo-round|typo|metrics|split|cycle|timeline|pillars|quote|bar|line|donut|radar|closing|cover"} ; {"type":"refineImage","slide":N,"instruction":"..."} ; {"type":"addSlide","after":N,"kind":"...","title":"...","caption":"..."} ; {"type":"deleteSlide","slide":N} ; {"type":"moveSlide","from":N,"to":M} ; {"type":"direction","index":1|2|3} ; {"type":"universe","id":"executif|minimaliste|magazine|cinematique|humain"} ; {"type":"tone","value":"sobre|drôle|chaleureux|direct|pédagogique"}.
 Les numéros de slide commencent à 1. N'invente aucun chiffre. Renvoie uniquement {"actions":[...]}.
 Deck : ${JSON.stringify(deckSummary)}
-Demande : ${JSON.stringify(String(instruction || '').slice(0, 500))}`, { temperature: 0.2 });
+Demande : ${JSON.stringify(String(instruction || '').slice(0, 500))}`, { temperature: 0.2, fetchImpl });
 }

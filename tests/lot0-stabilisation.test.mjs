@@ -8,7 +8,8 @@ import { normalizeSlide, normalizeDiagnostic, normalizeDeckPayload, safeJsonPars
 import { saveProjectState, loadProjectState } from '../app/storage.js';
 import { renderSlideToCanvas } from '../app/renderer.js';
 import { exportPng } from '../app/exports.js';
-import { IMAGE_MODELS } from '../app/gemini.js';
+import { IMAGE_MODELS, TEXT_MODELS } from '../app/gemini.js';
+import { OPENAI_IMAGE_MODELS } from '../app/openai.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -242,8 +243,22 @@ test('C-08: exportPng rejette sa promesse si toBlob renvoie null', async () => {
   await assert.rejects(() => exportPng(fakeCanvas, 0, 'test'), /image vide/i);
 });
 
-test('Section 18 Q2: IMAGE_MODELS utilise les modèles Gemini image actuels', () => {
-  assert.ok(Array.isArray(IMAGE_MODELS) && IMAGE_MODELS.length >= 2);
-  assert.ok(IMAGE_MODELS.includes('gemini-3.1-flash-image'), 'modèle documenté par Google (Nano Banana 2)');
-  assert.ok(!IMAGE_MODELS.some(m => /lite-image|nano-banana/.test(m)), 'aucun nom de modèle inexistant');
+// Correction du 29/12/2026 : la version du 28/12 refusait « gemini-3.1-flash-lite-image » et
+// « gemini-nano-banana-2.1 » comme noms inventés. C'était une erreur : ces modèles figurent dans la
+// documentation officielle (ai.google.dev/gemini-api/docs/models, vérifiée le 29/12/2026). Le test
+// vérifie désormais la liste documentée et refuse les modèles éteints.
+test('Section 18 Q2: modèles Gemini et OpenAI documentés, aucun modèle éteint', () => {
+  assert.deepEqual(TEXT_MODELS, ['gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']);
+  assert.deepEqual(IMAGE_MODELS.slice(0, 3), ['gemini-3.1-flash-image', 'gemini-nano-banana-2.1', 'gemini-3.1-flash-lite-image']);
+  // Seul dernier secours toléré après la liste documentée
+  assert.ok(IMAGE_MODELS.slice(3).every(m => m === 'gemini-2.5-flash-image'));
+  assert.deepEqual(OPENAI_IMAGE_MODELS, ['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst', 'gpt-image-2']);
+  const SHUT_DOWN = ['gemini-2.0-flash', 'gemini-3.1-flash-image-preview', 'gpt-image-1', 'gpt-image-1.5'];
+  for (const m of [...TEXT_MODELS, ...IMAGE_MODELS, ...OPENAI_IMAGE_MODELS]) {
+    assert.ok(!SHUT_DOWN.includes(m), `modèle éteint encore utilisé : ${m}`);
+  }
+  // Aucun nom de modèle codé en dur ailleurs dans le client Gemini
+  const src = fs.readFileSync(path.join(ROOT, 'app/gemini.js'), 'utf8');
+  for (const m of SHUT_DOWN) assert.ok(!src.includes(`'${m}'`), `${m} présent dans app/gemini.js`);
+  assert.ok(!/gemini-2\.5-flash['"]/.test(src), 'gemini-2.5-flash (réservé aux utilisateurs existants) retiré');
 });

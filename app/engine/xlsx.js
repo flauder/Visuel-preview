@@ -7,11 +7,36 @@ export const XLSX_LIMITS = { maxEntryBytes: 40 * 1024 * 1024, maxTotalBytes: 80 
 
 const td = typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8') : null;
 
-/** Décompression deflate brute via l'API native du navigateur. */
-export async function inflateRawNative(bytes) {
+/** Erreur levée quand une entrée dépasse le plafond (bombe ZIP ou fichier démesuré). */
+function tooBig() { return new Error('Feuille trop volumineuse pour être lue dans le navigateur.'); }
+
+/** Décompression deflate brute via l'API native du navigateur, lue par morceaux :
+ *  la taille réelle est cumulée au fil du flux et la lecture est annulée dès que `maxBytes`
+ *  est dépassé (jamais de décompression complète en mémoire avant le contrôle). */
+export async function inflateRawNative(bytes, { maxBytes = XLSX_LIMITS.maxEntryBytes } = {}) {
   if (typeof DecompressionStream === 'undefined') throw new Error('Décompression indisponible dans ce navigateur.');
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  const reader = stream.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) {
+        try { await reader.cancel(); } catch { /* flux déjà fermé */ }
+        throw tooBig();
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try { reader.releaseLock(); } catch { /* déjà libéré */ }
+  }
+  const out = new Uint8Array(size);
+  let off = 0;
+  for (const c of chunks) { out.set(c, off); off += c.byteLength; }
+  return out;
 }
 
 /** Table des fichiers d'une archive ZIP (répertoire central). */
@@ -42,19 +67,26 @@ export function listZipEntries(buf) {
   return { u8, dv, entries };
 }
 
-async function readEntry(zip, name, inflateRaw) {
+async function readEntry(zip, name, inflateRaw, budget = null) {
   const e = zip.entries.get(name);
   if (!e) return null;
-  if (e.usize > XLSX_LIMITS.maxEntryBytes) throw new Error('Feuille trop volumineuse pour être lue dans le navigateur.');
+  // usize vient de l'archive (non fiable) : contrôle indicatif, la vraie taille est mesurée au décodage
+  if (e.usize > XLSX_LIMITS.maxEntryBytes) throw tooBig();
   const { u8, dv } = zip;
+  // Bornes vérifiées avant toute lecture DataView (archive tronquée ou décalages forgés)
+  if (!Number.isInteger(e.local) || e.local < 0 || e.local + 30 > u8.length) throw new Error('Fichier Excel corrompu (en-tête ZIP hors du fichier).');
   if (dv.getUint32(e.local, true) !== 0x04034b50) throw new Error('Fichier Excel corrompu (en-tête ZIP).');
   const start = e.local + 30 + dv.getUint16(e.local + 26, true) + dv.getUint16(e.local + 28, true);
+  if (start > u8.length || start + e.csize > u8.length) throw new Error('Fichier Excel corrompu (données ZIP tronquées).');
   const raw = u8.subarray(start, start + e.csize);
+  const remaining = budget ? Math.max(0, XLSX_LIMITS.maxTotalBytes - budget.used) : XLSX_LIMITS.maxTotalBytes;
+  const maxBytes = Math.min(XLSX_LIMITS.maxEntryBytes, remaining);
   let out;
   if (e.method === 0) out = raw;
-  else if (e.method === 8) out = await inflateRaw(raw);
+  else if (e.method === 8) out = await inflateRaw(raw, { maxBytes });
   else throw new Error(`Compression ZIP non prise en charge (${e.method}).`);
-  if (out.length > XLSX_LIMITS.maxEntryBytes) throw new Error('Feuille trop volumineuse pour être lue dans le navigateur.');
+  if (out.length > maxBytes) throw out.length > XLSX_LIMITS.maxEntryBytes ? tooBig() : new Error('Classeur trop volumineux pour être lu dans le navigateur.');
+  if (budget) budget.used += out.length;
   return td ? td.decode(out) : Buffer.from(out).toString('utf8');
 }
 
@@ -196,9 +228,12 @@ export async function readXlsx(buffer, { inflateRaw = inflateRawNative } = {}) {
   let total = 0;
   for (const e of zip.entries.values()) total += e.usize;
   if (total > XLSX_LIMITS.maxTotalBytes) throw new Error('Classeur trop volumineux pour être lu dans le navigateur.');
-  const wbXml = await readEntry(zip, 'xl/workbook.xml', inflateRaw);
+  // Plafond total mesuré sur les octets réellement décompressés (les tailles déclarées peuvent mentir)
+  const budget = { used: 0 };
+  const read = name => readEntry(zip, name, inflateRaw, budget);
+  const wbXml = await read('xl/workbook.xml');
   if (!wbXml) throw new Error('Ce fichier n’est pas un classeur Excel .xlsx.');
-  const relsXml = (await readEntry(zip, 'xl/_rels/workbook.xml.rels', inflateRaw)) || '';
+  const relsXml = (await read('xl/_rels/workbook.xml.rels')) || '';
   const rels = {};
   const relRe = /<Relationship\b[^>]*\/?>/g;
   let m;
@@ -208,8 +243,8 @@ export async function readXlsx(buffer, { inflateRaw = inflateRawNative } = {}) {
     if (id) rels[id] = target.startsWith('/') ? target.slice(1) : `xl/${target.replace(/^\.\//, '')}`;
   }
   const date1904 = /<workbookPr\b[^>]*date1904\s*=\s*"(1|true)"/i.test(wbXml);
-  const shared = parseSharedStrings(await readEntry(zip, 'xl/sharedStrings.xml', inflateRaw));
-  const styles = parseStyles(await readEntry(zip, 'xl/styles.xml', inflateRaw));
+  const shared = parseSharedStrings(await read('xl/sharedStrings.xml'));
+  const styles = parseStyles(await read('xl/styles.xml'));
   const sheets = [];
   const sheetRe = /<sheet\b[^>]*\/?>/g;
   while ((m = sheetRe.exec(wbXml)) && sheets.length < XLSX_LIMITS.maxSheets) {
@@ -218,7 +253,7 @@ export async function readXlsx(buffer, { inflateRaw = inflateRawNative } = {}) {
     const rid = attr(m[0], 'r:id');
     const path = rels[rid] || `xl/worksheets/sheet${sheets.length + 1}.xml`;
     if (state === 'hidden' || state === 'veryHidden') continue;
-    const xml = await readEntry(zip, path, inflateRaw);
+    const xml = await read(path);
     if (xml == null) continue;
     sheets.push({ name, rows: parseSheet(xml, shared, styles, { date1904 }) });
   }

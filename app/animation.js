@@ -16,6 +16,19 @@ function makeCanvas(w, h) {
   return c;
 }
 
+/** Libère la mémoire d'un canvas temporaire (Chrome garde sinon son tampon jusqu'au ramasse-miettes). */
+function release(...canvases) {
+  for (const c of canvases.flat()) if (c) { c.width = 0; c.height = 0; }
+}
+
+/** Format vidéo réellement produit par ce navigateur : 'MP4', 'WebM' ou '' si aucun. */
+export function videoFormatLabel() {
+  if (typeof MediaRecorder === 'undefined') return '';
+  const mime = pickVideoMime(t => MediaRecorder.isTypeSupported(t));
+  if (!mime) return '';
+  return mime.startsWith('video/mp4') ? 'MP4' : 'WebM';
+}
+
 function drawScaled(ctx, src, w, h, { alpha = 1, offsetY = 0, scale = 1, shakeX = 0 } = {}) {
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -36,17 +49,21 @@ export async function renderSlideAnimation({ slide, index = 0, total = 1, meta =
   const base = makeCanvas(width, height);
   const scale = width / (meta.format === '16:9' ? 1600 : 1080);
   let lastKey = null;
-  for (let i = 0; i < plan.frames.length; i++) {
-    const f = plan.frames[i];
-    const key = Math.round(f.countT * 40);
-    if (key !== lastKey) {
-      await renderSlideToCanvas(base, slideAtCount(slide, key / 40), index, total, { ...meta, scale });
-      lastKey = key;
+  try {
+    for (let i = 0; i < plan.frames.length; i++) {
+      const f = plan.frames[i];
+      const key = Math.round(f.countT * 40);
+      if (key !== lastKey) {
+        await renderSlideToCanvas(base, slideAtCount(slide, key / 40), index, total, { ...meta, scale });
+        lastKey = key;
+      }
+      octx.fillStyle = themeBg(meta);
+      octx.fillRect(0, 0, width, height);
+      drawScaled(octx, base, width, height, { alpha: f.alpha, offsetY: f.offsetY * (width / 1080), scale: f.scale });
+      await onFrame(out, i, plan.frames.length);
     }
-    octx.fillStyle = themeBg(meta);
-    octx.fillRect(0, 0, width, height);
-    drawScaled(octx, base, width, height, { alpha: f.alpha, offsetY: f.offsetY * (width / 1080), scale: f.scale });
-    await onFrame(out, i, plan.frames.length);
+  } finally {
+    release(out, base);
   }
   return { fps: plan.fps, delayMs: plan.delayMs, frames: plan.frames.length, width, height };
 }
@@ -55,25 +72,30 @@ export async function renderSlideAnimation({ slide, index = 0, total = 1, meta =
 export async function renderHumorAnimation({ beats = [], meta = {}, fps = 12, forGif = true, image = '', onFrame }) {
   const { width, height } = outputSize(meta.format, forGif);
   const scale = width / (meta.format === '16:9' ? 1600 : 1080);
-  const bases = [];
-  for (let b = 0; b < beats.length; b++) {
-    const c = makeCanvas(width, height);
-    const slide = image && b === 0
-      ? { kind: 'photo', title: beats[b], caption: '', image }
-      : { kind: 'typo', title: beats[b], caption: '', narrativeRole: '', hideEyebrow: true };
-    await renderSlideToCanvas(c, slide, b, 1, { ...meta, theme: '', tagline: '', scale });
-    bases.push(c);
-  }
   const plan = buildHumorPlan(beats.length, fps);
-  const out = makeCanvas(width, height);
-  const octx = out.getContext('2d');
-  for (let i = 0; i < plan.frames.length; i++) {
-    const f = plan.frames[i];
-    octx.fillStyle = themeBg(meta);
-    octx.fillRect(0, 0, width, height);
-    drawScaled(octx, bases[f.beat], width, height, { shakeX: f.shakeX * (width / 1080), scale: f.zoom });
-    if (f.mix > 0 && bases[f.next]) drawScaled(octx, bases[f.next], width, height, { alpha: f.mix });
-    await onFrame(out, i, plan.frames.length);
+  const bases = [];
+  let out = null;
+  try {
+    for (let b = 0; b < beats.length; b++) {
+      const c = makeCanvas(width, height);
+      bases.push(c);
+      const slide = image && b === 0
+        ? { kind: 'photo', title: beats[b], caption: '', image }
+        : { kind: 'typo', title: beats[b], caption: '', narrativeRole: '', hideEyebrow: true };
+      await renderSlideToCanvas(c, slide, b, 1, { ...meta, theme: '', tagline: '', scale });
+    }
+    out = makeCanvas(width, height);
+    const octx = out.getContext('2d');
+    for (let i = 0; i < plan.frames.length; i++) {
+      const f = plan.frames[i];
+      octx.fillStyle = themeBg(meta);
+      octx.fillRect(0, 0, width, height);
+      drawScaled(octx, bases[f.beat], width, height, { shakeX: f.shakeX * (width / 1080), scale: f.zoom });
+      if (f.mix > 0 && bases[f.next]) drawScaled(octx, bases[f.next], width, height, { alpha: f.mix });
+      await onFrame(out, i, plan.frames.length);
+    }
+  } finally {
+    release(out, bases);
   }
   return { fps: plan.fps, delayMs: plan.delayMs, frames: plan.frames.length, width, height };
 }
@@ -114,26 +136,31 @@ export async function encodeVideo(renderer, { delayMs = 66, onProgress = () => {
   const chunks = [];
   const delay = delayMs;
   let t0 = 0;
-  const info = await renderer(async (canvas, i, n) => {
-    if (!recorder) {
-      recCanvas = makeCanvas(canvas.width, canvas.height);
-      rctx = recCanvas.getContext('2d');
+  let info;
+  try {
+    info = await renderer(async (canvas, i, n) => {
+      if (!recorder) {
+        recCanvas = makeCanvas(canvas.width, canvas.height);
+        rctx = recCanvas.getContext('2d');
+        rctx.drawImage(canvas, 0, 0);
+        stream = recCanvas.captureStream(30);
+        recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8_000_000 });
+        recorder.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+        recorder.start(200);
+        t0 = performance.now();
+      }
       rctx.drawImage(canvas, 0, 0);
-      stream = recCanvas.captureStream(30);
-      recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8_000_000 });
-      recorder.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
-      recorder.start(200);
-      t0 = performance.now();
-    }
-    rctx.drawImage(canvas, 0, 0);
-    onProgress((i + 1) / n);
-    const wait = t0 + (i + 1) * delay - performance.now();
-    await new Promise(r => setTimeout(r, Math.max(0, wait)));
-  });
-  if (!recorder) throw new Error('Aucune image produite pour la vidéo.');
-  await new Promise(r => setTimeout(r, 400));
-  await new Promise(resolve => { recorder.onstop = resolve; recorder.stop(); });
-  stream.getTracks().forEach(t => t.stop());
+      onProgress((i + 1) / n);
+      const wait = t0 + (i + 1) * delay - performance.now();
+      await new Promise(r => setTimeout(r, Math.max(0, wait)));
+    });
+    if (!recorder) throw new Error('Aucune image produite pour la vidéo.');
+    await new Promise(r => setTimeout(r, 400));
+    await new Promise(resolve => { recorder.onstop = resolve; recorder.stop(); });
+  } finally {
+    stream?.getTracks().forEach(t => t.stop());
+    release(recCanvas);
+  }
   const type = mime.split(';')[0];
   return { blob: new Blob(chunks, { type }), ext: type === 'video/mp4' ? 'mp4' : 'webm', ...info };
 }

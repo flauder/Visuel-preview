@@ -7,9 +7,12 @@ import { parseCsv, detectTables, defaultSelection } from './engine/tabular.js';
 import { structurePdf, buildPdfBrief } from './engine/pdftext.js';
 import { toGray, sharpnessOf, orientationOf, energyFocal, textLikelihood, parseExifDate } from './engine/photo.js';
 import { extractDominantColors } from './engine/brand.js';
+import { checkImageLimits, MAX_IMAGE_BYTES } from './engine/imgheader.js';
 
 export const MAX_FILE_BYTES = 60 * 1024 * 1024;
 export const MAX_PDF_PAGES = 60;
+/** Nombre maximal de fichiers conservés (mémoire et IndexedDB) : au-delà, l'ajout est refusé. */
+export const MAX_IMPORTS = 40;
 const PDF_MIN_IMAGE = 220;
 
 /* ---------- Types de fichiers ---------- */
@@ -145,7 +148,11 @@ async function measureImage(src, w, h) {
 /* ---------- Photos ---------- */
 
 async function importImage(file) {
+  if (file.size > MAX_IMAGE_BYTES) throw new Error(checkImageLimits(null, file.size));
   const buf = await file.arrayBuffer();
+  // Dimensions lues dans l'en-tête avant tout décodage : une image géante n'est jamais décodée
+  const tooBig = checkImageLimits(buf, file.size);
+  if (tooBig) throw new Error(tooBig);
   let bmp;
   try {
     bmp = await createImageBitmap(new Blob([buf], { type: file.type || 'image/jpeg' }));

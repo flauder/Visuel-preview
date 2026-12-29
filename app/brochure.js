@@ -98,9 +98,11 @@ export async function renderBrochurePage(canvas, slides, meta = {}, page = 0) {
   if (typeof document !== 'undefined' && document.fonts?.ready) await document.fonts.ready;
   // Paire de polices choisie dans le Studio (titres et texte), comme sur les slides
   try { await ensureFontsLoaded(meta.fontPair); } catch { /* polices de repli */ }
-  applyFontsToContext(ctx, meta.fontPair);
-  const serif = T.isExec ? '"Instrument Serif", Georgia, serif' : 'Inter, sans-serif';
-  const titleWeight = T.isExec ? 400 : 800;
+  const fonts = applyFontsToContext(ctx, meta.fontPair);
+  // Titres : police de titre de la paire choisie, quel que soit l'univers. « Instrument Serif » est le
+  // marqueur remplacé par mapCanvasFont (famille et graisse de la paire) ; « Inter » donnerait le texte.
+  const serif = '"Instrument Serif", Georgia, serif';
+  const titleWeight = fonts?.displayWeight || 400;
   const M = 90;
   const line = T.line || T.soft;
   ctx.fillStyle = T.bg; ctx.fillRect(0, 0, W, H);

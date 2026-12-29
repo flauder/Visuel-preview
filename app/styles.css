@@ -783,6 +783,7 @@ html[data-ui="dark"] .dropzone.is-over{border-color:var(--accent)}
 .drop-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .drop-text strong{font-family:var(--serif);font-weight:400;font-size:20px;line-height:1.15;color:var(--ink)}
 .drop-text span{font-size:12.5px;color:var(--muted)}
+.src-foot{display:flex;justify-content:flex-end;margin-top:8px}
 .sources-note{display:flex;align-items:center;gap:6px;margin:8px 0 0;font-size:11.5px;color:var(--muted)}
 .note-ico::before{width:13px!important;height:13px!important;color:var(--ok)}
 .src-list{list-style:none;margin:14px 0 0;padding:0;border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:28px;grid-auto-flow:row dense}

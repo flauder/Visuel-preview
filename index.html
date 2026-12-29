@@ -86,6 +86,7 @@
           </div>
           <p class="sources-note"><span class="note-ico" data-icon="shield-check" aria-hidden="true"></span>Traitement local, aucun envoi · JPEG, PNG, WebP, PDF, XLSX, CSV</p>
           <ul class="src-list hidden" id="src-list" aria-live="polite"></ul>
+          <div class="src-foot hidden" id="src-foot"><button type="button" class="btn btn-quiet btn-sm" id="btn-src-clear" data-icon="trash">Tout retirer</button></div>
         </section>
 
         <div class="examples" id="brief-examples">
@@ -401,7 +402,7 @@
               <p class="field-label">Tout le support</p>
               <div class="btn-grid">
                 <button type="button" class="btn btn-ghost btn-sm" id="btn-regen-all" data-icon="refresh-cw">Images manquantes</button>
-                <button type="button" class="btn btn-ghost btn-sm" id="btn-source-toggle" data-icon="sparkles">Passer en images Gemini</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-source-toggle" data-icon="sparkles">Passer en images IA (Gemini)</button>
               </div>
               <details class="adv-box">
                 <summary>Prompt enregistré pour cette slide</summary>
@@ -613,7 +614,7 @@
   <form method="dialog" class="modal-body">
     <p class="eyebrow">Réglages</p>
     <h2>Clés API</h2>
-    <p>Conservées <strong>uniquement dans ce navigateur</strong> et envoyées par en-tête sécurisé <code>x-goog-api-key</code>, jamais dans l’URL ni dans les exports. Clé Gemini gratuite sur <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="link-blue">aistudio.google.com/apikey</a>.</p>
+    <p>Conservées <strong>uniquement dans ce navigateur</strong> et envoyées par en-tête HTTP, jamais dans l’URL ni dans les exports : <code>x-goog-api-key</code> pour Gemini, <code>Authorization</code> pour OpenAI et Pexels. Clé Gemini gratuite sur <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="link-blue">aistudio.google.com/apikey</a>.</p>
     <div>
       <label class="field-label" for="gemini-key-input">Gemini</label>
       <input id="gemini-key-input" class="txt" type="password" autocomplete="off" placeholder="AIza…">

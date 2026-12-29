@@ -1,7 +1,7 @@
 /* Interface d'import (écran Brief) et galerie d'images (Studio).
  * Tout est extrait localement (app/imports.js) : aucun envoi, aucune IA. */
 
-import { processFile, listImports, saveImport, deleteImport, galleryOf, kindOfFile, ACCEPT_ATTR } from './imports.js';
+import { processFile, listImports, saveImport, deleteImport, galleryOf, kindOfFile, ACCEPT_ATTR, MAX_IMPORTS } from './imports.js';
 import { analyzeColumn, dataBlockHeader, buildDataBlock, upsertBlock, splitDataBlocks, insertDataSlides } from './engine/tabular.js';
 import { assignPhotos } from './engine/photo.js';
 
@@ -138,13 +138,22 @@ export function renderSourceList() {
   list.classList.toggle('hidden', !items.length);
   list.querySelectorAll('.src-swatch').forEach(s => { s.style.background = s.dataset.color; });
   el('sources')?.classList.toggle('has-files', items.length > 0);
+  el('src-foot')?.classList.toggle('hidden', !records.length);
 }
 
 /* ---------- Ajout de fichiers ---------- */
 
 async function addFiles(fileList) {
-  const files = [...(fileList || [])];
+  let files = [...(fileList || [])];
   if (!files.length) return;
+  // Plafond du nombre de fichiers conservés : les suivants sont refusés avec un message clair
+  const room = Math.max(0, MAX_IMPORTS - records.length - pending.size);
+  const refused = files.length - room;
+  if (refused > 0) {
+    files = files.slice(0, room);
+    D.setStatus('stage1-status', `${MAX_IMPORTS} fichiers au maximum : ${refused} fichier${refused > 1 ? 's' : ''} non ajouté${refused > 1 ? 's' : ''}. Retirez-en d’abord (« Tout retirer »).`, 'err');
+    if (!files.length) return;
+  }
   const jobs = files.map(f => ({ f, tmp: `tmp_${Math.random().toString(36).slice(2)}` }));
   jobs.forEach(j => pending.set(j.tmp, j.f.name));
   renderSourceList();
@@ -165,6 +174,7 @@ async function addFiles(fileList) {
   }
   renderGallery();
   const ok = records.filter(r => r.status === 'ok').length;
+  if (refused > 0) return;
   D.setStatus('stage1-status', briefChanged ? 'Fichiers lus sur votre ordinateur. Relisez le brief, puis lancez l’analyse.' : (ok ? 'Fichiers lus sur votre ordinateur.' : ''), briefChanged ? 'ok' : '');
 }
 
@@ -176,6 +186,19 @@ async function removeRecord(id) {
   await deleteImport(id);
   renderSourceList();
   renderGallery();
+}
+
+/** Retire tous les fichiers importés (liste, galerie, IndexedDB, blocs de données du brief). */
+export async function clearAllImports() {
+  let brief = D.getIdea();
+  for (const rec of records) if (rec.table?.header) brief = upsertBlock(brief, rec.table.header, '');
+  if (brief !== D.getIdea()) D.setIdea(brief);
+  const ids = records.map(r => r.id);
+  records = [];
+  for (const id of ids) await deleteImport(id);
+  renderSourceList();
+  renderGallery();
+  D.setStatus('stage1-status', ids.length ? `${ids.length} fichier${ids.length > 1 ? 's' : ''} retiré${ids.length > 1 ? 's' : ''}.` : '', 'ok');
 }
 
 async function onListAction(e) {
@@ -329,7 +352,14 @@ export async function initImports(deps) {
   list?.addEventListener('change', onListAction);
   el('gallery')?.addEventListener('click', onGalleryClick);
   el('btn-place-photos')?.addEventListener('click', onPlacePhotos);
-  records = await listImports();
+  el('btn-src-clear')?.addEventListener('click', () => {
+    if (!records.length) return;
+    if (typeof confirm === 'function' && !confirm(`Retirer les ${records.length} fichiers importés ?`)) return;
+    clearAllImports();
+  });
+  // Au démarrage, au plus MAX_IMPORTS fichiers (les plus récents) sont gardés en mémoire
+  const all = await listImports();
+  records = all.slice(-MAX_IMPORTS);
   renderSourceList();
   renderGallery();
 }

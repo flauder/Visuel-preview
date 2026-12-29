@@ -264,6 +264,7 @@ function isFatalForChain(err) {
  */
 export async function generateCustomImage({ prompt, aspectRatio = '16:9', signal = null, providers = [], impl = {} } = {}) {
   const errors = [];
+  const kinds = [];
   for (const name of providers) {
     const fn = impl[name];
     if (typeof fn !== 'function') continue;
@@ -280,12 +281,15 @@ export async function generateCustomImage({ prompt, aspectRatio = '16:9', signal
       errors.push(`${PROVIDER_LABELS[name] || name} : réponse sans image`);
     } catch (e) {
       if (isFatalForChain(e)) throw e;
+      kinds.push(e?.kind || '');
       const msg = String(e?.message || e);
       errors.push(`${PROVIDER_LABELS[name] || name} : ${/failed to fetch|networkerror|load failed/i.test(msg) ? 'réseau indisponible' : msg}`);
     }
   }
   const err = new Error(errors.length ? `Aucun fournisseur d'images n'a abouti (${errors.join(' ; ')}).` : 'Aucun fournisseur d\'images disponible.');
   err.providerErrors = errors;
+  // Tous les fournisseurs refusent pour la même raison (clé, quota) : motif typé conservé
+  if (kinds.length && kinds.every(k => k && k === kinds[0])) err.kind = kinds[0];
   throw err;
 }
 
