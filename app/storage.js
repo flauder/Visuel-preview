@@ -109,8 +109,10 @@ export function clearStoredImages() {
 export function saveProjectState(stateSnap) {
   return STORAGE_enqueueWrite(async () => {
     const rawSlides = Array.isArray(stateSnap?.slides) ? stateSnap.slides : [];
+    // Images de toutes les directions créatives (chaque direction a ses propres images)
+    const rawDirs = Array.isArray(stateSnap?.directions) ? stateSnap.directions : [];
     const desiredImages = new Map();
-    const slideKeys = rawSlides.map(s => {
+    const keysOf = list => (Array.isArray(list) ? list : []).map(s => {
       if (typeof s?.image === 'string' && s.image.startsWith('data:image/')) {
         const key = STORAGE_hashContent(s.image);
         desiredImages.set(key, s.image);
@@ -118,6 +120,8 @@ export function saveProjectState(stateSnap) {
       }
       return null;
     });
+    const slideKeys = keysOf(rawSlides);
+    const dirKeys = rawDirs.map(d => (Array.isArray(d?.slides) ? keysOf(d.slides) : null));
 
     const hasImages = desiredImages.size > 0;
     const db = await STORAGE_openDb();
@@ -159,14 +163,18 @@ export function saveProjectState(stateSnap) {
       };
     }
 
+    const withRefs = (list, keys) => list.map((s, idx) => {
+      const copy = { ...s };
+      if (keys[idx]) copy.image = STORAGE_IDB_PREFIX + keys[idx];
+      return copy;
+    });
     const clone = {
       ...stateSnap,
-      slides: rawSlides.map((s, idx) => {
-        const copy = { ...s };
-        if (slideKeys[idx]) copy.image = STORAGE_IDB_PREFIX + slideKeys[idx];
-        return copy;
-      })
+      slides: withRefs(rawSlides, slideKeys)
     };
+    if (rawDirs.length) {
+      clone.directions = rawDirs.map((d, i) => (dirKeys[i] ? { ...d, slides: withRefs(d.slides, dirKeys[i]) } : d));
+    }
 
     try {
       localStorage.setItem(STORAGE_STATE_KEY, JSON.stringify(clone));
@@ -208,31 +216,31 @@ export async function loadProjectState() {
   }
   if (!saved || !Array.isArray(saved.slides)) return saved;
 
-  const needsIdb = saved.slides.some(s => typeof s?.image === 'string' && s.image.startsWith(STORAGE_IDB_PREFIX));
-  const hasInline = saved.slides.some(s => typeof s?.image === 'string' && s.image.startsWith('data:image/'));
+  // Toutes les listes de slides : direction active (slides) et autres directions
+  const lists = [saved.slides, ...(Array.isArray(saved.directions) ? saved.directions.map(d => (Array.isArray(d?.slides) ? d.slides : null)).filter(Boolean) : [])];
+  const allSlides = lists.flat();
+  const isRef = s => typeof s?.image === 'string' && s.image.startsWith(STORAGE_IDB_PREFIX);
+  const needsIdb = allSlides.some(isRef);
+  const hasInline = allSlides.some(s => typeof s?.image === 'string' && s.image.startsWith('data:image/'));
 
   if (needsIdb) {
     const db = await STORAGE_openDb();
     if (db) {
       try {
-        for (const s of saved.slides) {
-          if (typeof s?.image === 'string' && s.image.startsWith(STORAGE_IDB_PREFIX)) {
+        for (const s of allSlides) {
+          if (isRef(s)) {
             const key = s.image.slice(STORAGE_IDB_PREFIX.length);
             const val = await STORAGE_tx(db, 'readonly', store => store.get(key));
             s.image = typeof val === 'string' ? val : '';
           }
         }
       } catch {
-        saved.slides.forEach(s => {
-          if (typeof s?.image === 'string' && s.image.startsWith(STORAGE_IDB_PREFIX)) s.image = '';
-        });
+        allSlides.forEach(s => { if (isRef(s)) s.image = ''; });
       } finally {
         try { db.close(); } catch {}
       }
     } else {
-      saved.slides.forEach(s => {
-        if (typeof s?.image === 'string' && s.image.startsWith(STORAGE_IDB_PREFIX)) s.image = '';
-      });
+      allSlides.forEach(s => { if (isRef(s)) s.image = ''; });
     }
   }
 

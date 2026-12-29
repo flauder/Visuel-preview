@@ -11,6 +11,7 @@
  */
 
 import { pickIcons, iconSvgMarkup } from './engine/icons.js';
+import { resolveFonts, getFontPair, normalizeFontSettings, fontFilesFor } from './engine/fontpairs.js';
 
 // Les piliers restent en canvas natif (grammaire éditoriale + icônes Lucide, plus sobre que
 // les cartes AntV) ; AntV sert les schémas difficiles à dessiner à la main.
@@ -149,17 +150,20 @@ export function chooseTemplate(kind, count, wide, opts = {}) {
 const HEX = /^#[0-9a-fA-F]{6}$/;
 function hex(v, fallback) { return HEX.test(String(v || '')) ? String(v) : fallback; }
 
-export function buildThemeSpec(T = {}) {
+export function buildThemeSpec(T = {}, fontSettings = null) {
   const exec = !!T.isExec;
+  // Paire de polices choisie (titres en Instrument Serif / texte en Inter par défaut)
+  const F = resolveFonts(fontSettings);
   const bg = hex(T.bg, exec ? '#0b0b0a' : '#FFFFFF');
   const accent = hex(T.accent, exec ? '#b9a27a' : '#155EEF');
   return {
     colorBg: bg,
     colorPrimary: accent,
     palette: [accent],
-    textFont: 'Inter',
-    labelFont: exec ? 'Instrument Serif' : 'Inter',
-    labelWeight: exec ? '400' : '700',
+    textFont: F.text,
+    labelFont: exec ? F.display : F.text,
+    labelWeight: exec ? String(F.displayWeight) : '700',
+    labelSerif: exec && F.displaySerif,
     inkColor: hex(T.ink, exec ? '#ece8e1' : '#0A1130'),
     descColor: hex(T.muted, exec ? '#b9b5ae' : '#5B647A')
   };
@@ -171,8 +175,8 @@ export function buildInfographicSyntax(slide, T, opts = {}) {
   if (!slide || !['pillars', 'cycle', 'timeline'].includes(slide.kind)) return null;
   const items = getDiagramItems(slide);
   if (items.length < 2) return null;
-  const theme = buildThemeSpec(T);
-  const choice = chooseTemplate(slide.kind, items.length, !!opts.wide, { items, serif: theme.labelFont !== 'Inter' });
+  const theme = buildThemeSpec(T, opts.fonts || null);
+  const choice = chooseTemplate(slide.kind, items.length, !!opts.wide, { items, serif: theme.labelSerif });
   const icons = pickIcons(items);
   const iconColor = choice.iconOn === 'background' ? theme.colorPrimary : iconColorOn(theme.colorPrimary);
   const lines = [`infographic ${choice.template}`];
@@ -253,12 +257,15 @@ export function fitViewBox(vb, boxW, boxH, maxScale = 2.2) {
 
 const hasDom = () => typeof document !== 'undefined' && typeof window !== 'undefined' && typeof Image !== 'undefined';
 const VENDOR_URL = new URL('../vendor/antv-infographic.esm.js', import.meta.url).href;
-const FONT_FILES = [
-  ['Inter', 400, 'inter-latin-400-normal.woff2'],
-  ['Inter', 500, 'inter-latin-500-normal.woff2'],
-  ['Inter', 700, 'inter-latin-700-normal.woff2'],
-  ['Instrument Serif', 400, 'instrument-serif-latin-400-normal.woff2']
-];
+// Fichiers latins de la paire choisie (titres à la graisse retenue + texte 400/500/700)
+function svgFontFiles(fontSettings) {
+  const s = normalizeFontSettings(fontSettings);
+  const pair = getFontPair(s.id);
+  const dw = pair.display.levels[s.weight] || pair.display.levels.normal;
+  const files = [...fontFilesFor(pair.display, [dw], ['latin']), ...fontFilesFor(pair.text, [400, 500, 700], ['latin'])];
+  const seen = new Set();
+  return files.filter(f => (seen.has(f.file) ? false : (seen.add(f.file), true))).map(f => [f.family, f.weight, f.file]);
+}
 const RENDER_TIMEOUT_MS = 6000;
 // Chaque entrée garde une image SVG décodée à densité 2 (plusieurs Mo une fois rastérisée) : 16 suffisent
 // pour un deck complet en 4:5 et 16:9 sans faire gonfler la mémoire.
@@ -266,7 +273,7 @@ const CACHE_MAX = 16;
 const cache = new Map();
 let libPromise = null;
 let libFailed = false;
-let fontCssPromise = null;
+const fontCssPromises = new Map();
 let queue = Promise.resolve();
 
 function loadLib() {
@@ -291,18 +298,20 @@ function blobToDataUrl(blob) {
 }
 
 // @font-face embarquées en base64 : une SVG affichée comme image ne charge aucune ressource externe.
-function loadFontCss() {
-  if (!fontCssPromise) {
-    fontCssPromise = Promise.all(FONT_FILES.map(async ([family, weight, file]) => {
+function loadFontCss(fontSettings) {
+  const files = svgFontFiles(fontSettings);
+  const key = files.map(f => f[2]).join('|');
+  if (!fontCssPromises.has(key)) {
+    fontCssPromises.set(key, Promise.all(files.map(async ([family, weight, file]) => {
       try {
         const res = await fetch(new URL(`../fonts/${file}`, import.meta.url).href);
         if (!res.ok) return '';
         const url = await blobToDataUrl(await res.blob());
         return `@font-face{font-family:'${family}';font-style:normal;font-weight:${weight};src:url(${url}) format('woff2')}`;
       } catch { return ''; }
-    })).then(parts => parts.join(''));
+    })).then(parts => parts.join('')));
   }
-  return fontCssPromise;
+  return fontCssPromises.get(key);
 }
 
 function getStage() {
@@ -466,7 +475,7 @@ async function renderOnce(lib, built, boxW, boxH, density) {
     svg.setAttribute('height', String(Math.round(boxH * density)));
     svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
     svg.removeAttribute('style');
-    const css = await loadFontCss();
+    const css = await loadFontCss(built.fonts);
     if (css) {
       const fontFaces = document.createElementNS('http://www.w3.org/2000/svg', 'style');
       fontFaces.textContent = css;
@@ -503,10 +512,11 @@ const waiters = new Map();
  * ou null (pas de DOM, type non concerné, bibliothèque indisponible, rendu en échec ou abandonné).
  * isStale (facultatif) : () => true quand le demandeur n'a plus besoin du résultat.
  */
-export function getDiagramImage(slide, T, { boxW, boxH, wide = false, density = 2, isStale = null } = {}) {
+export function getDiagramImage(slide, T, { boxW, boxH, wide = false, density = 2, isStale = null, fonts = null } = {}) {
   if (!hasDom() || !slide || !ANTV_KINDS.has(slide.kind) || !(boxW > 0 && boxH > 0)) return Promise.resolve(null);
-  const built = buildInfographicSyntax(slide, T, { wide });
+  const built = buildInfographicSyntax(slide, T, { wide, fonts });
   if (!built) return Promise.resolve(null);
+  built.fonts = fonts;
   const key = keyOf(`${built.syntax}|${built.centerLabel}|${Math.round(boxW)}x${Math.round(boxH)}@${density}`);
   const checks = waiters.get(key);
   if (checks) checks.push(isStale);

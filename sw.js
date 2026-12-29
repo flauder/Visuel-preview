@@ -1,5 +1,5 @@
 /* Studio Editorial — assets locaux uniquement ; zéro API externe. */
-const VERSION='studio-editorial-v7.7';
+const VERSION='studio-editorial-v7.9';
 const CORE=[
  './',
  './index.html',
@@ -35,6 +35,10 @@ const CORE=[
  './app/engine/genvisual.js',
  './app/engine/crop.js',
  './app/genart.js',
+ './app/fonts.js',
+ './app/engine/fontpairs.js',
+ './app/engine/dirimages.js',
+ './app/theme.js',
  './vendor/lucide-icons.esm.js',
  './vendor/antv-infographic.esm.js',
  './studio-guide.html',
@@ -60,8 +64,10 @@ const CORE=[
 ];
 // Ressources secondaires : récupérées et mises en cache à la première utilisation.
 // Leur absence ne peut plus empêcher l'installation du parcours guidé.
+// Paires de polices du Studio : chargées à la demande, précachées sans bloquer l'installation.
 const OPTIONAL=[
- './vendor/jspdf.umd.min.js','./vendor/pptxgen.bundle.js'
+ './vendor/jspdf.umd.min.js','./vendor/pptxgen.bundle.js',
+ './fonts/instrument-serif-latin-ext-400-normal.woff2','./fonts/cormorant-garamond-latin-500-normal.woff2','./fonts/cormorant-garamond-latin-ext-500-normal.woff2','./fonts/cormorant-garamond-latin-600-normal.woff2','./fonts/cormorant-garamond-latin-ext-600-normal.woff2','./fonts/cormorant-garamond-latin-700-normal.woff2','./fonts/cormorant-garamond-latin-ext-700-normal.woff2','./fonts/newsreader-latin-400-normal.woff2','./fonts/newsreader-latin-ext-400-normal.woff2','./fonts/newsreader-latin-500-normal.woff2','./fonts/newsreader-latin-ext-500-normal.woff2','./fonts/newsreader-latin-600-normal.woff2','./fonts/newsreader-latin-ext-600-normal.woff2','./fonts/fraunces-latin-300-normal.woff2','./fonts/fraunces-latin-ext-300-normal.woff2','./fonts/fraunces-latin-400-normal.woff2','./fonts/fraunces-latin-ext-400-normal.woff2','./fonts/fraunces-latin-500-normal.woff2','./fonts/fraunces-latin-ext-500-normal.woff2','./fonts/playfair-display-latin-500-normal.woff2','./fonts/playfair-display-latin-ext-500-normal.woff2','./fonts/playfair-display-latin-600-normal.woff2','./fonts/playfair-display-latin-ext-600-normal.woff2','./fonts/playfair-display-latin-700-normal.woff2','./fonts/playfair-display-latin-ext-700-normal.woff2','./fonts/source-sans-3-latin-400-normal.woff2','./fonts/source-sans-3-latin-ext-400-normal.woff2','./fonts/source-sans-3-latin-500-normal.woff2','./fonts/source-sans-3-latin-ext-500-normal.woff2','./fonts/source-sans-3-latin-600-normal.woff2','./fonts/source-sans-3-latin-ext-600-normal.woff2','./fonts/source-sans-3-latin-700-normal.woff2','./fonts/source-sans-3-latin-ext-700-normal.woff2','./fonts/source-sans-3-latin-800-normal.woff2','./fonts/source-sans-3-latin-ext-800-normal.woff2','./fonts/dm-serif-display-latin-400-normal.woff2','./fonts/dm-serif-display-latin-ext-400-normal.woff2','./fonts/dm-sans-latin-400-normal.woff2','./fonts/dm-sans-latin-ext-400-normal.woff2','./fonts/dm-sans-latin-500-normal.woff2','./fonts/dm-sans-latin-ext-500-normal.woff2','./fonts/dm-sans-latin-600-normal.woff2','./fonts/dm-sans-latin-ext-600-normal.woff2','./fonts/dm-sans-latin-700-normal.woff2','./fonts/dm-sans-latin-ext-700-normal.woff2','./fonts/dm-sans-latin-800-normal.woff2','./fonts/dm-sans-latin-ext-800-normal.woff2','./fonts/libre-caslon-text-latin-400-normal.woff2','./fonts/libre-caslon-text-latin-ext-400-normal.woff2','./fonts/libre-caslon-text-latin-600-normal.woff2','./fonts/libre-caslon-text-latin-ext-600-normal.woff2','./fonts/manrope-latin-600-normal.woff2','./fonts/manrope-latin-ext-600-normal.woff2','./fonts/manrope-latin-700-normal.woff2','./fonts/manrope-latin-ext-700-normal.woff2','./fonts/manrope-latin-800-normal.woff2','./fonts/manrope-latin-ext-800-normal.woff2','./fonts/manrope-latin-400-normal.woff2','./fonts/manrope-latin-ext-400-normal.woff2','./fonts/manrope-latin-500-normal.woff2','./fonts/manrope-latin-ext-500-normal.woff2'
 ];
 self.addEventListener('install',event=>{
  event.waitUntil(caches.open(VERSION).then(async cache=>{await cache.addAll(CORE);await Promise.allSettled(OPTIONAL.map(url=>cache.add(url)))}).then(()=>self.skipWaiting()));

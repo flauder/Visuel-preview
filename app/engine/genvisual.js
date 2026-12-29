@@ -55,6 +55,34 @@ function hashStr(s) {
 // Pronoms : trop faibles pour porter un visuel (« vous » ne doit pas donner une silhouette).
 const WEAK_WORDS = /\b(vous|vos|votre|nous|nos|notre|moi|je|tu|on)\b/gi;
 
+/* Familles de visuels génératifs, une par direction créative (aucune image commune entre directions) :
+ *  - metaphor : grande icône au trait + motif en orbite (symbole) ;
+ *  - real     : composition architecturale (sol en perspective, volumes, parcours, horizon) ;
+ *  - typo     : motif typographique (mot clé du titre en très grand corps, filets, repères). */
+export const GEN_FAMILIES = ['metaphor', 'real', 'typo'];
+export function familyFor(slide = {}) {
+  return GEN_FAMILIES.includes(slide?.directionId) ? slide.directionId : 'metaphor';
+}
+
+const KEYWORD_STOP = new Set(['votre', 'notre', 'leurs', 'cette', 'comme', 'aussi', 'avec', 'dans', 'pour', 'sans', 'mais', 'donc', 'alors', 'chaque', 'toute', 'toutes', 'tous', 'plus', 'moins', 'entre', 'vers', 'quand', 'quelle', 'quelles', 'quel', 'quels', 'aimeriez', 'pouvez', 'doivent', 'peut', 'cela', 'celle', 'ceux', 'elles', 'etre', 'avoir', 'fait', 'faire', 'exemple', 'classique', 'souhaite']);
+/** Mot du titre qui porte le sens (celui qui a donné le motif, sinon le plus long), tel qu'écrit. */
+export function keywordFor(slide = {}) {
+  const fromTitle = keywordIn(slide.title);
+  return fromTitle || keywordIn(slide.caption);
+}
+function keywordIn(text) {
+  const raw = String(text || '').replace(/\n/g, ' ');
+  const words = raw.match(/[\p{L}][\p{L}’'-]*/gu) || [];
+  const fold = w => foldWords(w)[0] || '';
+  const cands = words.filter(w => w.length >= 4 && !KEYWORD_STOP.has(fold(w)) && !/^(vous|nous|ils|elles)$/i.test(w));
+  for (const [, stems] of MOTIF_LEXICON) {
+    const hit = cands.find(w => stems.some(st => stemMatches(fold(w), st)));
+    if (hit) return hit.toLowerCase();
+  }
+  const best = cands.slice().sort((a, b) => b.length - a.length)[0];
+  return best ? best.toLowerCase() : '';
+}
+
 export function pickGenerativeVisual(slide = {}, index = 0, used = { icons: new Set(), motifs: new Set() }) {
   const strip = t => String(t || '').replace(WEAK_WORDS, ' ');
   const label = strip(slide.title);
@@ -68,8 +96,11 @@ export function pickGenerativeVisual(slide = {}, index = 0, used = { icons: new 
   if (!motif && slide.kind === 'cover') motif = 'orbit';
   if (!motif) motif = candidates[0] || ROTATION.find(m => !used.motifs.has(m)) || ROTATION[index % ROTATION.length];
   if (slide.kind === 'cover' && !candidates.length) motif = 'orbit';
+  const family = familyFor(slide);
   return {
     source: 'generative',
+    family,
+    word: family === 'typo' ? keywordFor(slide) : '',
     icon: semanticIcon ? icon : '',
     motif,
     seed: hashStr(`${slide.title}|${index}`),
@@ -94,7 +125,8 @@ export function planGenerativeVisuals(slides = []) {
 /** Le visuel du plan correspond-il encore à cette slide (texte inchangé) ? */
 export function planEntryFor(plan, slide, index) {
   const e = Array.isArray(plan) ? plan[index] : null;
-  if (e && e.key === hashStr(slideText(slide))) return e;
+  // Le plan d'une autre direction ne sert jamais : même texte, mais autre famille de visuel
+  if (e && e.key === hashStr(slideText(slide)) && (e.family || 'metaphor') === familyFor(slide)) return e;
   return pickGenerativeVisual(slide, index);
 }
 

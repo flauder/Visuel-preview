@@ -20,6 +20,9 @@ import { buildLinkedInPost, validateGeminiPost } from './engine/post.js';
 import { parseEditCommand, sanitizeActions } from './engine/edit.js';
 import { normalizeHumorBeats } from './engine/animate.js';
 import { extractDominantColors, buildBrandPalette, brandToThemePalette } from './engine/brand.js';
+import { imageConceptsForDirection, collectUsedUrls, missingImageIndices, packDirections, migrateProject } from './engine/dirimages.js';
+import { FONT_PAIRS, getFontPair, normalizeFontSettings, availableWeightLevels } from './engine/fontpairs.js';
+import { ensureFontsLoaded, loadPreviewFonts } from './fonts.js';
 
 preloadLexicon().catch(() => {});
 preloadMetaphors().catch(() => {});
@@ -33,7 +36,13 @@ const escapeHtml = s => String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;'
 
 let deckVersion = 0;
 let userMutatedState = false;
-function bumpDeckVersion() { deckVersion++; userMutatedState = true; }
+function bumpDeckVersion() {
+  deckVersion++;
+  userMutatedState = true;
+  // Nouveau deck : le préchargement des autres directions s'arrête tout de suite (aucune requête orpheline)
+  bgStopRequested = true;
+  bgAbort?.abort();
+}
 function markUserMutated() { userMutatedState = true; }
 
 function ensureImageKindForSlide(slide) {
@@ -60,6 +69,8 @@ const state = {
   customPalette: null,
   visualStyle: 'editorial',
   fontStyle: 'serif-exec',
+  // Paire de polices (titres + texte), taille des titres et graisse : appliquées à tout le support
+  fontPair: { id: 'signature', titleScale: 1, weight: 'normal' },
   bgTexture: 'solid',
   corners: 'sharp',
   titleAlign: 'left',
@@ -85,7 +96,8 @@ function clampActive() {
 }
 
 function hasAnySlideImage() {
-  return state.slides.some(s => typeof s?.image === 'string' && s.image.length > 0);
+  const has = list => (Array.isArray(list) ? list : []).some(s => typeof s?.image === 'string' && s.image.length > 0);
+  return has(state.slides) || (state.directions || []).some(d => has(d?.slides));
 }
 
 function confirmOverwriteIfImages(actionLabel = 'remplacer le projet actuel') {
@@ -104,7 +116,7 @@ function updateKindBadge(kind) {
   badge.textContent = SLIDE_KINDS.find(k => k.id === kind)?.label || kind;
 }
 
-const meta = () => ({
+const meta = (slides = state.slides) => ({
   format: state.format,
   author: state.author,
   theme: state.theme,
@@ -118,8 +130,9 @@ const meta = () => ({
   corners: state.corners,
   titleAlign: state.titleAlign,
   brandLogo: state.universeId === 'marque' ? (state.brandLogo || '') : '',
-  // Visuels génératifs (sans photo) : icônes et motifs répartis sur tout le deck
-  genPlan: planGenerativeVisuals(state.slides)
+  fontPair: state.fontPair,
+  // Visuels génératifs (sans photo) : icônes et motifs répartis sur tout le deck, famille de la direction
+  genPlan: planGenerativeVisuals(slides)
 });
 
 const statusTimers = {};
@@ -267,6 +280,7 @@ function syncControlsFromState() {
   syncVStylePills();
   syncDesignPills();
   syncPresetPills();
+  syncFontControls();
   updateVoiceToggle();
 }
 
@@ -281,7 +295,8 @@ function setSaveIndicator(text, isWarn = false) {
 function saveLocal(immediate = false) {
   markUserMutated();
   const write = async () => {
-    const snap = { ...state, generating: false, exporting: false, stopRequested: false };
+    // La direction active est dans `slides` : elle n'est pas écrite une seconde fois dans `directions`
+    const snap = { ...state, directions: packDirections(state.directions, state.activeDirection), generating: false, exporting: false, stopRequested: false };
     const res = await saveProjectState(snap);
     if (!res.ok) {
       setSaveIndicator(res.error || 'Sauvegarde locale indisponible', true);
@@ -403,13 +418,15 @@ async function renderCoachView() {
   updateCoachMetrics();
 }
 
-let autoGenDeck = -1;
+let autoGenDeck = '';
 function maybeAutoGenerateImages() {
   if (state.generating || !state.slides.length) return;
-  const missing = state.slides.some(s => !s.image && !NON_IMAGE_KINDS.includes(s.kind) && s.imageMeta?.chosenBy !== 'user');
-  if (!missing) return;
-  if (autoGenDeck === deckVersion) return;
-  autoGenDeck = deckVersion;
+  const missing = missingImageIndices(state.slides, NON_IMAGE_KINDS, { skipGenerative: true }).length > 0;
+  if (!missing) { preloadOtherDirections(); return; }
+  // Une fois par deck et par direction : changer de direction lance les images de la nouvelle
+  const key = `${deckVersion}|${state.activeDirection}`;
+  if (autoGenDeck === key) return;
+  autoGenDeck = key;
   if (!hasAnyAiKey()) setStatus('stage3-status', getPexelsKey() ? 'Recherche de photos Pexels en cours…' : 'Préparation des visuels éditoriaux…', '');
   generateAllMissingImages();
 }
@@ -576,11 +593,13 @@ async function renderDirectionCards() {
       if (token !== dirCardsToken) return;
       const d = dirs[di];
       const dSlides = Array.isArray(d.slides) ? d.slides : [];
-      const sampleIndices = [0, Math.min(2, Math.max(0, dSlides.length - 1)), Math.max(0, dSlides.length - 1)]
+      // Aperçu : la première page puis des pages à image de CETTE direction (ses propres visuels)
+      const imgIdx = dSlides.map((sl, i) => i).filter(i => i > 0 && !NON_IMAGE_KINDS.includes(dSlides[i]?.kind));
+      const sampleIndices = [0, ...imgIdx, Math.min(2, Math.max(0, dSlides.length - 1)), Math.max(0, dSlides.length - 1)]
         .filter((v, i, a) => a.indexOf(v) === i)
         .slice(0, 3);
       const dMeta = {
-        ...meta(),
+        ...meta(dSlides),
         fontStyle: d.fontStyle || state.fontStyle,
         visualStyle: d.visualStyle || state.visualStyle,
         titleAlign: d.titleAlign || state.titleAlign,
@@ -609,6 +628,16 @@ async function renderDirectionCards() {
 async function switchDirection(idx) {
   const dirs = Array.isArray(state.directions) ? state.directions : [];
   if (idx < 0 || idx >= dirs.length) return;
+  // Bascule immédiate : la génération en cours s'arrête, les images déjà obtenues restent dans leur direction
+  if (state.generating) {
+    state.stopRequested = true;
+    genAbort?.abort();
+    // Génération interrompue par la bascule : elle reprendra au retour sur cette direction
+    autoGenDeck = '';
+  }
+  await stopBackgroundImages();
+  // Attendre la fin réelle de la génération arrêtée (sinon la nouvelle direction ne lançait pas ses images)
+  if (fgRunning) { try { await fgRunning; } catch { /* arrêt */ } }
   if (state.directions[state.activeDirection]) {
     state.directions[state.activeDirection].slides = state.slides;
   }
@@ -624,7 +653,8 @@ async function switchDirection(idx) {
   syncDesignPills();
   saveLocal(true);
   await renderStudio(true);
-  setStatus('stage3-status', `${d.label} appliquée sur tout le deck.`, 'ok');
+  setStatus('stage3-status', `${d.label} appliquée sur tout le deck (avec ses propres images).`, 'ok');
+  if (state.step === 3) maybeAutoGenerateImages();
 }
 
 async function renderStudio(rebuildThumbs = false) {
@@ -720,57 +750,132 @@ function imageProviderImpl(slide, concept, bible) {
   };
 }
 
-async function generateAllMissingImages() {
-  if (state.generating) return;
-  const targets = state.slides
-    .map((s, i) => ({ s, i }))
-    .filter(({ s }) => !s.image && !NON_IMAGE_KINDS.includes(s.kind) && s.imageMeta?.chosenBy !== 'user');
+/* Génération des images : direction active au premier plan, autres directions en arrière-plan.
+ * Chaque direction a ses propres images (requêtes et style différents, aucune URL en double). */
+let bgAbort = null;
+let bgRunning = null;
+let bgStopRequested = false;
+let dirCardsTimer = 0;
+function scheduleDirectionCardsRefresh() {
+  clearTimeout(dirCardsTimer);
+  dirCardsTimer = setTimeout(() => { if (state.step === 3) renderDirectionCards(); }, 500);
+}
+
+// Une seule génération au premier plan à la fois (le clic « Générer » et le lancement automatique
+// pouvaient tous deux passer le test pendant l'arrêt du préchargement et lancer deux boucles).
+let fgRunning = null;
+function generateAllMissingImages() {
+  if (state.generating || fgRunning) return fgRunning || Promise.resolve();
+  fgRunning = (async () => {
+    await stopBackgroundImages();
+    if (state.generating) return;
+    await runImageGeneration(state.activeDirection, { background: false });
+  })().finally(() => { fgRunning = null; });
+  return fgRunning;
+}
+
+function canPreloadDirections() {
+  return !!getPexelsKey() || hasAnyAiKey();
+}
+
+/** Images des autres directions, une à la fois, sans bloquer l'interface (clé Pexels ou IA requise). */
+function preloadOtherDirections() {
+  if (!canPreloadDirections() || state.generating || bgRunning) return bgRunning;
+  const dirs = Array.isArray(state.directions) ? state.directions : [];
+  if (dirs.length < 2) return null;
+  const myDeck = deckVersion;
+  bgStopRequested = false;
+  bgRunning = (async () => {
+    for (let k = 0; k < dirs.length; k++) {
+      if (k === state.activeDirection || bgStopRequested || state.generating || deckVersion !== myDeck) continue;
+      const d = state.directions[k];
+      if (!d || !missingImageIndices(d.slides, NON_IMAGE_KINDS, { skipGenerative: true }).length) continue;
+      await runImageGeneration(k, { background: true });
+    }
+  })().catch(() => {}).finally(() => { bgRunning = null; scheduleDirectionCardsRefresh(); });
+  return bgRunning;
+}
+
+async function stopBackgroundImages() {
+  if (!bgRunning) return;
+  bgStopRequested = true;
+  bgAbort?.abort();
+  try { await bgRunning; } catch { /* arrêt */ }
+  bgStopRequested = false;
+}
+
+async function runImageGeneration(dirIdx, { background = false } = {}) {
+  const dir = state.directions?.[dirIdx] || null;
+  const slides = background ? (dir?.slides || []) : state.slides;
+  const dirId = dir?.id || slides.find(sl => sl?.directionId)?.directionId || 'metaphor';
+  const isForeground = () => !background && state.slides === slides;
+  const targetIdx = background
+    ? missingImageIndices(slides, NON_IMAGE_KINDS, { skipGenerative: true })
+    : slides.map((s, i) => i).filter(i => !slides[i].image && !NON_IMAGE_KINDS.includes(slides[i].kind) && slides[i].imageMeta?.chosenBy !== 'user');
+  const targets = targetIdx.map(i => ({ s: slides[i], i }));
   if (!targets.length) {
-    const withImg = state.slides.filter(s => s.image).length;
-    setStatus('stage3-status', withImg
+    if (background) return;
+    const withImg = slides.filter(s => s.image).length;
+    const hasGenerative = slides.some(s => s.imageMeta?.source === 'generative');
+    setStatus('stage3-status', withImg || hasGenerative
       ? 'Toutes les images sont déjà prêtes !'
-      : 'Ce style ne contient que des pages texte et schémas. Choisissez « Direction 1 — Métaphore » ou « Direction 2 — Réel » pour avoir des photos, ou dites « passe la slide 2 en photo » dans la barre de retouche.', withImg ? 'ok' : 'err');
+      : 'Cette direction est typographique : titres et schémas, sans photo. Choisissez « Direction 1 — Métaphore » ou « Direction 2 — Réel » pour avoir des photos, ou dites « passe la slide 2 en photo » dans la barre de retouche.', withImg || hasGenerative ? 'ok' : '');
+    preloadOtherDirections();
     return;
   }
   const useAI = hasAnyAiKey() && getImageSource() === 'ia';
   const providerLabel = useAI ? 'Images IA sur mesure' : (getPexelsKey() ? 'Banque d’images Pexels' : 'Banque d’images libres');
   setPexelsOrientation(state.format);
-  const bible = currentStyleBible();
+  // Style et requêtes propres à la direction (Métaphore : symbole ; Réel : scène concrète)
+  const bible = buildStyleBible({ palette: currentPaletteHex(), directionId: dirId, audience: effectiveAudience() });
+  const concepts = imageConceptsForDirection(slides, dirId, NON_IMAGE_KINDS);
   const myDeckVersion = deckVersion;
+  const ctl = new AbortController();
+  const stopped = () => (background ? bgStopRequested : state.stopRequested) || ctl.signal.aborted || deckVersion !== myDeckVersion;
+  const stillOurs = (s, i) => deckVersion === myDeckVersion && slides[i] === s && (background ? state.directions?.[dirIdx]?.slides === slides : state.slides === slides);
 
-  state.generating = true;
-  state.stopRequested = false;
-  genAbort = new AbortController();
-  setProjectSwitchLocked(true);
-  $('gen-progress-card').classList.remove('hidden');
-  setStatus('stage3-status', '');
+  if (background) {
+    bgAbort = ctl;
+  } else {
+    state.generating = true;
+    state.stopRequested = false;
+    genAbort = ctl;
+    setProjectSwitchLocked(true);
+    $('gen-progress-card').classList.remove('hidden');
+    setStatus('stage3-status', '');
+  }
+  const progress = (txt, ratio) => {
+    if (background) return;
+    $('gen-progress-text').textContent = txt;
+    if (typeof ratio === 'number') $('gen-progress-fill').style.width = `${Math.round(ratio * 100)}%`;
+  };
+  const refresh = async (s, i) => {
+    if (background) { scheduleDirectionCardsRefresh(); return; }
+    if (state.active === i && isForeground()) await renderSlideToCanvas($('slide-canvas'), s, i, slides.length, meta());
+    if (isForeground()) await updateSingleThumb(i);
+  };
 
   let done = 0;
   let nPhotos = 0;
   let nGenerative = 0;
-  const usedUrls = new Set();
-  for (const sl of state.slides) {
-    if (sl?.imageMeta?.sourceUrl) usedUrls.add(sl.imageMeta.sourceUrl);
-  }
-  for (const dir of (state.directions || [])) {
-    for (const sl of (dir?.slides || [])) {
-      if (sl?.imageMeta?.sourceUrl) usedUrls.add(sl.imageMeta.sourceUrl);
-    }
-  }
+  let aborted = false;
+  const usedUrls = collectUsedUrls(state.slides, state.directions);
+  // Image posée par l'utilisateur pendant la recherche (import, banque, IA) : jamais écrasée
+  const userTook = s => s.imageMeta?.chosenBy === 'user';
+  const skipUser = async (s, i) => { s.loading = false; done++; await refresh(s, i); };
   try {
     for (const { s, i } of targets) {
-      if (state.stopRequested || genAbort.signal.aborted || deckVersion !== myDeckVersion) break;
-      const activeConcept = Array.isArray(s.concepts) ? (s.concepts[s.conceptChosen?.index ?? 0] || s.concepts[0]) : null;
+      if (stopped()) { aborted = true; break; }
+      const activeConcept = concepts[i] || (Array.isArray(s.concepts) ? (s.concepts[s.conceptChosen?.index ?? 0] || s.concepts[0]) : null);
       const layout = computeSlideLayout(s, state.format, state.universeId);
       const ratioForSlide = computeAspectRatioForBox(layout.imageBox);
       const prompt = useAI
         ? buildSlideImagePrompt(s, activeConcept || {}, bible, { aspectRatio: ratioForSlide })
         : (activeConcept?.imagePrompt || (s.imagePrompt || '').trim() || s.title || state.theme || 'modern executive workspace');
       s.imagePrompt = prompt;
-      $('gen-progress-text').textContent = `Recherche ${providerLabel} ${done + 1} / ${targets.length} (Page ${i + 1})…`;
-      $('gen-progress-fill').style.width = `${Math.round((done / targets.length) * 100)}%`;
-      s.loading = true;
-      if (state.active === i) await renderSlideToCanvas($('slide-canvas'), s, i, state.slides.length, meta());
+      progress(`Recherche ${providerLabel} ${done + 1} / ${targets.length} (Page ${i + 1})…`, done / targets.length);
+      if (!background) s.loading = true;
+      await refresh(s, i);
       try {
         if (useAI) {
           const ratio = ratioForSlide;
@@ -780,16 +885,18 @@ async function generateAllMissingImages() {
           let usedProvider = '';
           let check = null;
           for (let attempt = 0; attempt < 3; attempt++) {
-            const out = await generateCustomImage({ prompt: curPrompt, aspectRatio: ratio, signal: genAbort.signal, providers, impl: imageProviderImpl(s, activeConcept, bible) });
+            const out = await generateCustomImage({ prompt: curPrompt, aspectRatio: ratio, signal: ctl.signal, providers, impl: imageProviderImpl(s, activeConcept, bible) });
             imgData = out.dataUrl;
             usedProvider = out.provider;
-            check = getGeminiKey() ? await verifyImageWithGemini(imgData, s.analysis?.keyMessage || s.title, genAbort.signal).catch(() => null) : null;
+            check = getGeminiKey() ? await verifyImageWithGemini(imgData, s.analysis?.keyMessage || s.title, ctl.signal).catch(() => null) : null;
             const rejected = check && (check.hasBrand || check.hasChild || check.contradictsText || check.score < 7);
             if (!rejected || !check?.correctedPrompt) break;
             curPrompt = `${check.correctedPrompt} ${bible.styleLine}`;
           }
-          if (deckVersion !== myDeckVersion || state.slides[i] !== s) break;
-          s.image = await compressImageDataUrl(imgData);
+          const compressed = await compressImageDataUrl(imgData);
+          if (!stillOurs(s, i)) { aborted = true; break; }
+          if (userTook(s)) { await skipUser(s, i); continue; }
+          s.image = compressed;
           if (check?.focal) s.layout = { ...(s.layout || {}), focal: check.focal, chosenBy: 'auto' };
           s.imagePrompt = curPrompt;
           s.imageMeta = {
@@ -801,6 +908,7 @@ async function generateAllMissingImages() {
             score: check ? Number((check.score / 10).toFixed(2)) : 0.8,
             verified: !!check,
             textHash: hashSlideText(s),
+            directionId: dirId,
             chosenBy: 'auto'
           };
           nPhotos++;
@@ -808,10 +916,10 @@ async function generateAllMissingImages() {
           let sel;
           try {
             sel = await selectBestImage(activeConcept || { visualQuery: s.analysis?.visualQuery || '' }, s.analysis || {}, layout, {
-              fetchCandidates: q => searchFreePhotosMulti(q, 0, genAbort.signal),
-              downloadSafe: (u, t) => urlToSafeDataUrl(u, t, genAbort.signal),
+              fetchCandidates: q => searchFreePhotosMulti(q, 0, ctl.signal),
+              downloadSafe: (u, t) => urlToSafeDataUrl(u, t, ctl.signal),
               // Avec une clé Gemini, chaque photo de la banque est vérifiée par rapport au texte de la slide
-              verifyWithGemini: getGeminiKey() ? (d, t) => verifyImageWithGemini(d, t || s.title, genAbort.signal).catch(() => null) : null,
+              verifyWithGemini: getGeminiKey() ? (d, t) => verifyImageWithGemini(d, t || s.title, ctl.signal).catch(() => null) : null,
               usedUrls,
               // Sans clé Pexels, les banques libres (Openverse, Wikimedia) ne sont gardées que si la photo est très pertinente
               threshold: bankThreshold({ hasPexels: !!getPexelsKey() })
@@ -820,77 +928,92 @@ async function generateAllMissingImages() {
             if (err?.name === 'AbortError') throw err;
             sel = { ok: false };
           }
-          if (deckVersion !== myDeckVersion || state.slides[i] !== s) break;
+          if (!stillOurs(s, i)) { aborted = true; break; }
+          if (userTook(s)) { await skipUser(s, i); continue; }
           if (!sel.ok) {
             // Aucune photo pertinente ou réseau indisponible. Avec une clé IA : image sur mesure.
-            // Sans clé : visuel éditorial génératif dessiné (net, à la charte, lié au sens de la slide),
-            // jamais d'appel automatique à l'IA gratuite, dont la qualité est trop aléatoire.
+            // Sans clé : visuel éditorial génératif dessiné (famille propre à la direction, liée au sens
+            // de la slide), jamais d'appel automatique à l'IA gratuite, dont la qualité est trop aléatoire.
             let generated = false;
             if (fallbackStrategy({ hasAiKey: hasAnyAiKey() }) === 'ai') {
-              $('gen-progress-text').textContent = `Aucune photo pertinente dans la banque (Page ${i + 1}) : création de l’image sur mesure…`;
+              progress(`Aucune photo pertinente dans la banque (Page ${i + 1}) : création de l’image sur mesure…`);
               try {
                 const fallbackProviders = planProviders({ hasGemini: !!getGeminiKey(), hasOpenAI: !!getOpenAIKey(), allowFree: false });
-                const out = await generateCustomImage({ prompt: buildSlideImagePrompt(s, activeConcept || {}, bible, { aspectRatio: ratioForSlide }), aspectRatio: ratioForSlide, signal: genAbort.signal, providers: fallbackProviders, impl: imageProviderImpl(s, activeConcept, bible) });
-                if (deckVersion !== myDeckVersion || state.slides[i] !== s) break;
-                s.image = await compressImageDataUrl(out.dataUrl);
-                s.imageMeta = { source: out.provider || 'gemini', styleBibleId: bible.id, textHash: hashSlideText(s), chosenBy: 'auto' };
+                const out = await generateCustomImage({ prompt: buildSlideImagePrompt(s, activeConcept || {}, bible, { aspectRatio: ratioForSlide }), aspectRatio: ratioForSlide, signal: ctl.signal, providers: fallbackProviders, impl: imageProviderImpl(s, activeConcept, bible) });
+                const compressed = await compressImageDataUrl(out.dataUrl);
+                if (!stillOurs(s, i)) { aborted = true; break; }
+                if (userTook(s)) { await skipUser(s, i); continue; }
+                s.image = compressed;
+                s.imageMeta = { source: out.provider || 'gemini', styleBibleId: bible.id, textHash: hashSlideText(s), directionId: dirId, chosenBy: 'auto' };
                 generated = true;
                 nPhotos++;
               } catch (err) {
                 if (err?.name === 'AbortError') throw err;
-                setStatus('stage3-status', `Page ${i + 1} : image sur mesure indisponible (${err.message}). Visuel génératif utilisé.`, 'err');
+                if (!background) setStatus('stage3-status', `Page ${i + 1} : image sur mesure indisponible (${err.message}). Visuel génératif utilisé.`, 'err');
               }
             }
             if (!generated) {
               s.image = '';
-              s.imageMeta = { source: 'generative', creator: 'Studio', license: 'Personnel', sourceUrl: '', score: 1, verified: true, textHash: hashSlideText(s), chosenBy: 'auto' };
+              s.imageMeta = { source: 'generative', creator: 'Studio', license: 'Personnel', sourceUrl: '', score: 1, verified: true, textHash: hashSlideText(s), directionId: dirId, chosenBy: 'auto' };
               nGenerative++;
             }
             s.loading = false;
             done++;
-            if (state.active === i) await renderSlideToCanvas($('slide-canvas'), s, i, state.slides.length, meta());
-            await updateSingleThumb(i);
+            await refresh(s, i);
             saveLocal(true);
             continue;
           }
-          s.image = await compressImageDataUrl(sel.dataUrl);
-          s.imageMeta = { ...sel.imageMeta, textHash: hashSlideText(s) };
+          const compressedSel = await compressImageDataUrl(sel.dataUrl);
+          if (!stillOurs(s, i)) { aborted = true; break; }
+          if (userTook(s)) { await skipUser(s, i); continue; }
+          s.image = compressedSel;
+          s.imageMeta = { ...sel.imageMeta, textHash: hashSlideText(s), directionId: dirId };
           nPhotos++;
         }
         s.loading = false;
         done++;
-        if (state.active === i) await renderSlideToCanvas($('slide-canvas'), s, i, state.slides.length, meta());
-        await updateSingleThumb(i);
+        await refresh(s, i);
         saveLocal(true);
       } catch (e) {
         s.loading = false;
-        if (deckVersion === myDeckVersion && state.active === i) {
-          await renderSlideToCanvas($('slide-canvas'), s, i, state.slides.length, meta());
+        if (!background && deckVersion === myDeckVersion && state.active === i && isForeground()) {
+          await renderSlideToCanvas($('slide-canvas'), s, i, slides.length, meta());
         }
-        if (e.name === 'AbortError' || state.stopRequested || deckVersion !== myDeckVersion) {
-          setStatus('stage3-status', 'Génération arrêtée.', '');
+        if (e.name === 'AbortError' || stopped()) {
+          aborted = true;
+          if (!background) setStatus('stage3-status', 'Génération arrêtée.', '');
           break;
         }
         const msg = /failed to fetch|networkerror|load failed/i.test(String(e.message)) ? 'réseau indisponible pour la recherche d’images' : e.message;
-        setStatus('stage3-status', `Page ${i + 1} : ${msg}`, 'err');
-        if (/(401|403|429|billing|quota)/i.test(String(e.message))) break;
+        if (!background) setStatus('stage3-status', `Page ${i + 1} : ${msg}`, 'err');
+        if (/(401|403|429|billing|quota)/i.test(String(e.message))) { aborted = true; break; }
       }
     }
   } finally {
-    $('gen-progress-fill').style.width = '100%';
-    state.generating = false;
-    genAbort = null;
-    setProjectSwitchLocked(false);
-    setTimeout(() => $('gen-progress-card').classList.add('hidden'), 800);
+    targets.forEach(({ s }) => { s.loading = false; });
+    if (background) {
+      if (bgAbort === ctl) bgAbort = null;
+      scheduleDirectionCardsRefresh();
+    } else {
+      $('gen-progress-fill').style.width = '100%';
+      state.generating = false;
+      genAbort = null;
+      setProjectSwitchLocked(false);
+      setTimeout(() => $('gen-progress-card').classList.add('hidden'), 800);
+    }
   }
+  if (background) return;
   if (deckVersion === myDeckVersion && done === targets.length) {
     const detail = nGenerative
       ? (nPhotos ? `${nPhotos} photo${nPhotos > 1 ? 's' : ''}, ${nGenerative} visuel${nGenerative > 1 ? 's' : ''} génératif${nGenerative > 1 ? 's' : ''}` : 'visuels éditoriaux génératifs')
       : providerLabel;
     setStatus('stage3-status', `${done} slides traitées (${detail}) ! Votre support est prêt à exporter.`, 'ok');
     updateNoKeyBanner();
+    renderDirectionCards();
     speak('Vos visuels sont prêts. Vous pouvez exporter en PDF ou répéter avec le Coach vocal.', state.voiceReadout);
   }
+  // Les autres directions préparent leurs propres images (clé Pexels ou IA), sans bloquer l'interface
+  if (!aborted && deckVersion === myDeckVersion) preloadOtherDirections();
 }
 
 /* ---------- Demo ---------- */
@@ -1644,7 +1767,11 @@ $('btn-save-json').addEventListener('click', () => exportJson({
   format: state.format,
   audience: state.audience,
   imageStyle: state.imageStyle,
-  slides: state.slides
+  fontPair: state.fontPair,
+  slides: state.slides,
+  // Chaque direction garde ses propres images ; la direction active est `slides`
+  activeDirection: state.activeDirection,
+  directions: packDirections(state.directions, state.activeDirection)
 }));
 $('btn-load-json').addEventListener('click', () => {
   if (state.generating) return;
@@ -1678,7 +1805,11 @@ $('file-json').addEventListener('change', e => {
       if (typeof d.audience === 'string' && d.audience) state.audience = d.audience;
       if (typeof d.imageStyle === 'string' && STYLE_PROMPTS[d.imageStyle]) state.imageStyle = d.imageStyle;
       state.diagnostic = normalized.diagnostic;
-      state.slides = normalized.slides;
+      state.fontPair = normalizeFontSettings(d.fontPair);
+      const imported = restoreDirections(normalized.slides, d.directions, d.activeDirection);
+      state.slides = imported.slides;
+      state.directions = imported.directions;
+      state.activeDirection = imported.activeDirection;
       state.active = 0;
       syncControlsFromState();
       renderDaBox();
@@ -1766,14 +1897,32 @@ $('btn-install').addEventListener('click', async () => {
   $('btn-install').classList.add('hidden');
 });
 
+/* Directions d'un projet sauvegardé ou importé : chaque direction retrouve ses propres slides et images ;
+ * la direction active est exactement `slides` (anciens projets : leurs images y sont rattachées). */
+function restoreDirections(cleanSlides, rawDirs, rawActive) {
+  const list = Array.isArray(rawDirs) ? rawDirs.filter(d => d && typeof d === 'object').slice(0, 3) : [];
+  let ai = Number.isInteger(rawActive) ? rawActive : 0;
+  if (ai < 0 || ai >= list.length) ai = 0;
+  const dirs = list.map((d, i) => ({
+    ...d,
+    slides: i === ai ? cleanSlides : (Array.isArray(d.slides) ? d.slides.slice(0, MAX_IMPORTED_SLIDES).map(normalizeSlide) : [])
+  }));
+  const mig = migrateProject({ slides: cleanSlides, directions: dirs, activeDirection: ai });
+  return { slides: mig.slides, directions: mig.directions, activeDirection: mig.activeDirection };
+}
+
 // Restore local state (localStorage + IndexedDB) & sync all UI controls (C-06)
 loadProjectState().then(saved => {
   if (userMutatedState) return;
   if (saved && Array.isArray(saved.slides) && saved.slides.length) {
     const cleanSlides = saved.slides.slice(0, MAX_IMPORTED_SLIDES).map(normalizeSlide);
     const cleanDiag = normalizeDiagnostic(saved.diagnostic);
+    const restored = restoreDirections(cleanSlides, saved.directions, saved.activeDirection);
     Object.assign(state, saved, {
-      slides: cleanSlides,
+      slides: restored.slides,
+      directions: restored.directions,
+      activeDirection: restored.activeDirection,
+      fontPair: normalizeFontSettings(saved.fontPair),
       diagnostic: cleanDiag,
       step: 1,
       generating: false,
@@ -2193,3 +2342,90 @@ async function renderHeroShowcase() {
   }
 }
 setTimeout(() => { renderHeroShowcase().catch(() => {}); }, 120);
+
+
+/* =================== Polices : paire titre + texte, taille et graisse des titres =================== */
+const WEIGHT_LABELS = { light: 'Fine', normal: 'Normale', bold: 'Affirmée' };
+
+function renderFontPicker() {
+  const grid = $('font-pair-grid');
+  if (!grid || grid.childElementCount) return;
+  for (const p of FONT_PAIRS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'fontpair-card';
+    b.dataset.pair = p.id;
+    b.setAttribute('aria-pressed', 'false');
+    b.title = `${p.note} · licence SIL OFL 1.1`;
+    const aa = document.createElement('span');
+    aa.className = 'fontpair-aa';
+    aa.textContent = 'Aa';
+    const name = document.createElement('span');
+    name.className = 'fontpair-name';
+    name.textContent = p.label;
+    const note = document.createElement('small');
+    note.className = 'fontpair-note';
+    note.textContent = p.note;
+    // Aperçu dans la police elle-même (style posé en JavaScript : compatible avec la CSP)
+    const fam = `"${p.display.family}", ${p.display.serif ? 'Georgia, serif' : 'system-ui, sans-serif'}`;
+    aa.style.fontFamily = fam;
+    aa.style.fontWeight = String(p.display.levels.normal);
+    name.style.fontFamily = fam;
+    name.style.fontWeight = String(p.display.levels.normal);
+    b.append(aa, name, note);
+    grid.append(b);
+  }
+  loadPreviewFonts().catch(() => {});
+  syncFontControls();
+}
+
+function syncFontControls() {
+  const f = normalizeFontSettings(state.fontPair);
+  $('font-pair-grid')?.querySelectorAll('.fontpair-card').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.pair === f.id)));
+  const range = $('font-title-scale');
+  if (range) range.value = String(Math.round(f.titleScale * 100));
+  const out = $('font-title-scale-val');
+  if (out) out.textContent = `${Math.round(f.titleScale * 100)} %`;
+  const levels = availableWeightLevels(f.id);
+  $('font-weight-pills')?.querySelectorAll('.shape-pill').forEach(b => {
+    const ok = levels.includes(b.dataset.weight);
+    b.disabled = !ok;
+    b.title = ok ? '' : 'Cette police n’existe qu’en une seule graisse';
+    b.setAttribute('aria-pressed', String(b.dataset.weight === (ok ? f.weight : 'normal') && (ok || b.dataset.weight === 'normal')));
+  });
+}
+
+let fontApplyToken = 0;
+async function applyFontSettings(patch, label = '') {
+  const next = normalizeFontSettings({ ...normalizeFontSettings(state.fontPair), ...patch });
+  if (!availableWeightLevels(next.id).includes(next.weight)) next.weight = 'normal';
+  state.fontPair = next;
+  syncFontControls();
+  const tok = ++fontApplyToken;
+  try { await ensureFontsLoaded(next); } catch { /* polices de repli */ }
+  if (tok !== fontApplyToken) return;
+  saveLocal(true);
+  if (state.slides.length) await renderStudio(true);
+  if (label) setStatus('stage3-status', label, 'ok');
+}
+
+$('font-pair-grid')?.addEventListener('click', e => {
+  const b = e.target.closest('.fontpair-card');
+  if (!b) return;
+  const p = getFontPair(b.dataset.pair);
+  applyFontSettings({ id: p.id }, `Police « ${p.label} » appliquée (${p.note}) sur tout le support.`);
+});
+let scaleTimer = 0;
+$('font-title-scale')?.addEventListener('input', e => {
+  const v = Number(e.target.value) / 100;
+  if ($('font-title-scale-val')) $('font-title-scale-val').textContent = `${Math.round(v * 100)} %`;
+  clearTimeout(scaleTimer);
+  scaleTimer = setTimeout(() => applyFontSettings({ titleScale: v }), 120);
+});
+$('font-weight-pills')?.addEventListener('click', e => {
+  const b = e.target.closest('.shape-pill');
+  if (!b || b.disabled) return;
+  applyFontSettings({ weight: b.dataset.weight }, `Graisse des titres : ${WEIGHT_LABELS[b.dataset.weight] || b.dataset.weight}.`);
+});
+renderFontPicker();
+ensureFontsLoaded(state.fontPair).catch(() => {});

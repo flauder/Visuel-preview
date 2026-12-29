@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0b0b0a">
+<meta name="theme-color" content="#f7f4ee">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://generativelanguage.googleapis.com https://api.openai.com https://api.pexels.com https://images.pexels.com https://image.pollinations.ai https://api.openverse.org https://commons.wikimedia.org https://upload.wikimedia.org; img-src 'self' data: blob: https:; font-src 'self'; worker-src 'self'; form-action 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'self'">
 <title>Studio Exécutif — Direction artistique assistée</title>
@@ -11,6 +11,7 @@
 <link rel="icon" href="icons/favicon-32.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="stylesheet" href="app/styles.css">
+<script src="app/theme.js"></script>
 </head>
 <body class="app-body" data-step="1">
 
@@ -434,6 +435,25 @@
             <div class="row-wrap mt-12">
               <button type="button" class="btn btn-ghost btn-sm" id="btn-brand-logo" data-icon="upload">Ma marque : importer un logo</button>
               <button type="button" class="btn btn-quiet btn-sm hidden" id="btn-brand-clear" data-icon="x">Retirer la marque</button>
+            </div>
+
+            <div class="fontpair-block" id="font-pair-block">
+              <div class="sec-head fontpair-head"><h3>Police</h3><span class="sec-sub">Titres et texte · libres (OFL)</span></div>
+              <div class="fontpair-grid" id="font-pair-grid" role="group" aria-label="Paire de polices"></div>
+              <div class="fontpair-tune">
+                <div>
+                  <label class="field-label" for="font-title-scale">Taille des titres <span id="font-title-scale-val" class="fontpair-val">100 %</span></label>
+                  <input id="font-title-scale" class="fontpair-range" type="range" min="90" max="115" step="5" value="100">
+                </div>
+                <div>
+                  <p class="field-label">Graisse des titres</p>
+                  <div class="shape-pills" id="font-weight-pills">
+                    <button type="button" class="shape-pill" data-weight="light" aria-pressed="false">Fine</button>
+                    <button type="button" class="shape-pill" data-weight="normal" aria-pressed="true">Normale</button>
+                    <button type="button" class="shape-pill" data-weight="bold" aria-pressed="false">Affirmée</button>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <details class="adv-box" id="expert-design">

@@ -2,6 +2,7 @@
 
 import { THEMES } from './renderer.js';
 import { loadScript, slugify } from './exports.js';
+import { ensureFontsLoaded, applyFontsToContext } from './fonts.js';
 
 export const A4 = { w: 1240, h: 1754 };
 
@@ -95,6 +96,9 @@ export async function renderBrochurePage(canvas, slides, meta = {}, page = 0) {
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d');
   if (typeof document !== 'undefined' && document.fonts?.ready) await document.fonts.ready;
+  // Paire de polices choisie dans le Studio (titres et texte), comme sur les slides
+  try { await ensureFontsLoaded(meta.fontPair); } catch { /* polices de repli */ }
+  applyFontsToContext(ctx, meta.fontPair);
   const serif = T.isExec ? '"Instrument Serif", Georgia, serif' : 'Inter, sans-serif';
   const titleWeight = T.isExec ? 400 : 800;
   const M = 90;

@@ -354,12 +354,334 @@ function heroCenter(motif, c, R) {
   return { x: c.x, y: c.y, k: 0.78 };
 }
 
+/* ---------- Famille « Réel » : composition architecturale (plan, volumes, parcours, horizon) ---------- */
+
+// Couleurs « dessin d'architecte » : papier clair et encre (ou nuit si le texte est posé dessus).
+function planPalette(T = {}, mode, onDark) {
+  const bg = T.bg || '#0b0b0a';
+  const ink = T.ink || '#111111';
+  const darkSlide = lum(bg) < 0.2;
+  if (mode === 'emblem') {
+    return { paper: null, ink: darkSlide ? ink : ink, line: rgba(ink, 0.5), faint: rgba(ink, darkSlide ? 0.12 : 0.1), accent: T.accent || '#b9a27a', fill: bg, side: mix(bg, ink, 0.1), top: mix(bg, ink, 0.05), dark: darkSlide };
+  }
+  if (onDark) {
+    const base = darkSlide ? mix(bg, '#1a2230', 0.35) : (T.darkBar || ink);
+    const lineInk = darkSlide ? ink : '#ffffff';
+    return { paper: base, ink: lineInk, line: rgba(lineInk, 0.55), faint: rgba(lineInk, 0.1), accent: darkSlide ? T.accent : mix(T.accent, '#ffffff', 0.3), fill: mix(base, lineInk, 0.05), side: mix(base, lineInk, 0.1), top: mix(base, lineInk, 0.16), dark: true };
+  }
+  // Univers sombre : jamais de papier blanc (aspect maquette, rupture avec la slide). Fond teinté de
+  // l'univers (à peine éclairci), traits à l'encre de l'univers, parcours à l'accent, volumes en valeurs proches.
+  if (darkSlide) {
+    const paper = mix(bg, ink, 0.05);
+    return { paper, ink, line: rgba(ink, 0.4), faint: rgba(ink, 0.07), accent: T.accent || '#b9a27a', fill: mix(bg, ink, 0.1), side: mix(bg, ink, 0.065), top: mix(bg, ink, 0.16), dark: true, night: true };
+  }
+  const paper = mix(bg, ink, 0.045);
+  return { paper, ink, line: rgba(ink, 0.62), faint: rgba(ink, 0.1), accent: T.accent, fill: mix(paper, '#ffffff', 0.35), side: mix(paper, ink, 0.1), top: mix(paper, '#ffffff', 0.6), dark: false };
+}
+
+function drawPlanVisual(ctx, box, spec, T, opts, mode) {
+  const onDark = !!opts.focus && mode === 'panel';
+  const P = planPalette(T, mode, onDark);
+  const F = opts.focus || box;
+  const r = rng((spec.seed || 1) + 101);
+  ctx.save();
+  ctx.beginPath();
+  if (opts.radius_px && ctx.roundRect) ctx.roundRect(box.x, box.y, box.w, box.h, opts.radius_px);
+  else ctx.rect(box.x, box.y, box.w, box.h);
+  ctx.clip();
+  if (P.paper) { ctx.fillStyle = P.paper; ctx.fillRect(box.x, box.y, box.w, box.h); }
+
+  const hy = Math.round(F.y + F.h * (spec.motif === 'horizon' ? 0.3 : 0.34));
+  const bottom = box.y + box.h;
+  const vp = { x: F.x + F.w * 0.5, y: hy };
+  // ciel : dégradé très doux vers l'horizon
+  if (P.paper) {
+    const sky = ctx.createLinearGradient(0, box.y, 0, hy);
+    sky.addColorStop(0, rgba(P.ink, 0));
+    sky.addColorStop(1, rgba(P.ink, P.night ? 0.05 : (P.dark ? 0.08 : 0.05)));
+    ctx.fillStyle = sky; ctx.fillRect(box.x, box.y, box.w, hy - box.y);
+    if (P.night) {
+      // lueur de l'accent sur l'horizon : profondeur, pas de papier
+      const gl = ctx.createRadialGradient(vp.x, hy, 0, vp.x, hy, Math.max(F.w, F.h) * 0.75);
+      gl.addColorStop(0, rgba(P.accent, 0.14));
+      gl.addColorStop(1, rgba(P.accent, 0));
+      ctx.fillStyle = gl; ctx.fillRect(box.x, box.y, box.w, box.h);
+    }
+  }
+  // ligne d'horizon bâtie : silhouette lointaine très légère (échelle de la ville)
+  {
+    const sr = rng((spec.seed || 1) + 7);
+    let x = box.x;
+    ctx.fillStyle = rgba(P.ink, P.night ? 0.045 : (P.dark ? 0.07 : 0.06));
+    ctx.strokeStyle = rgba(P.ink, P.night ? 0.08 : (P.dark ? 0.14 : 0.12));
+    ctx.lineWidth = 1;
+    while (x < box.x + box.w) {
+      const bw = Math.max(8, box.w * (0.025 + sr() * 0.05));
+      const bh = (hy - box.y) * (0.05 + sr() * sr() * 0.32);
+      ctx.fillRect(x, hy - bh, bw - 2, bh);
+      ctx.strokeRect(Math.round(x) + 0.5, Math.round(hy - bh) + 0.5, Math.round(bw - 2), Math.round(bh));
+      x += bw + sr() * box.w * 0.03;
+    }
+  }
+  // sol en perspective : fuyantes et lignes de profondeur
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = P.faint;
+  for (let i = -14; i <= 14; i++) {
+    ctx.beginPath(); ctx.moveTo(vp.x, hy); ctx.lineTo(vp.x + i * box.w * 0.13, bottom + 20); ctx.stroke();
+  }
+  let gy = hy + 4, step = 6;
+  while (gy < bottom) { ctx.beginPath(); ctx.moveTo(box.x, gy); ctx.lineTo(box.x + box.w, gy); ctx.stroke(); step *= 1.38; gy += step; }
+  ctx.strokeStyle = P.line; ctx.lineWidth = 1.4;
+  ctx.beginPath(); ctx.moveTo(box.x, hy + 0.5); ctx.lineTo(box.x + box.w, hy + 0.5); ctx.stroke();
+
+  // projection d'un point du sol (u : latéral -1..1, d : profondeur 0 = devant, 1 = horizon)
+  const span = Math.max(F.w, box.w * 0.8, F.h * 0.55) * 0.6;
+  const groundH = bottom - hy;
+  const proj = (u, d) => {
+    const k = Math.pow(1 - d, 1.55);
+    return { x: vp.x + u * span * k, y: hy + (bottom - hy) * k, k };
+  };
+  const motif = spec.motif || 'orbit';
+  // volumes : positions déterministes, le volume principal au centre de la composition
+  const layoutsBy = {
+    flow: [[-0.95, 0.15], [-0.35, 0.42], [0.3, 0.6], [0.85, 0.75]],
+    horizon: [[-0.75, 0.62], [0.75, 0.58], [-0.42, 0.8], [0.45, 0.84]],
+    echo: [[-0.6, 0.38], [0.62, 0.42], [0, 0.82]],
+    network: [[-0.7, 0.3], [0.1, 0.5], [0.75, 0.32], [-0.2, 0.75], [0.55, 0.8]],
+    default: [[0, 0.32], [-0.85, 0.16], [0.8, 0.48], [-0.42, 0.7], [0.45, 0.76]]
+  };
+  const pos = layoutsBy[motif] || layoutsBy.default;
+  const mainIdx = motif === 'flow' ? 3 : (motif === 'horizon' ? 0 : 0);
+  const blocks = pos.map(([u, d], i) => {
+    const isMain = i === mainIdx;
+    const h = (isMain ? (motif === 'layers' ? 1.15 : 0.85) : 0.3 + r() * 0.4);
+    const w = isMain ? 0.5 : 0.28 + r() * 0.18;
+    return { u, d, h, w, isMain };
+  }).sort((a, b) => b.d - a.d);
+
+  const blockGeom = b => {
+    const p = proj(b.u, b.d);
+    const W = b.w * span * p.k, H = b.h * groundH * p.k * 0.62;
+    const x0 = p.x - W / 2, x1 = p.x + W / 2, yb = p.y, yt = p.y - H;
+    const depth = 0.16; // recul de la face arrière vers le point de fuite
+    const back = (x, y) => ({ x: x + (vp.x - x) * depth, y: y + (hy - y) * depth });
+    return { p, W, H, x0, x1, yb, yt, back };
+  };
+
+  // parcours au sol selon le sens du texte
+  const ground = (u, d) => proj(u, d);
+  ctx.save();
+  ctx.strokeStyle = P.accent; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+  if (motif === 'loop' || motif === 'orbit') {
+    const c = blocks.find(b => b.isMain);
+    const rings = motif === 'orbit' ? [0.55, 0.9] : [0.62];
+    rings.forEach((rr, ri) => {
+      dash(ctx, ri ? [3, 9] : [10, 8]);
+      ctx.beginPath();
+      for (let a = 0; a <= 64; a++) {
+        const t = (a / 64) * Math.PI * 2;
+        const q = ground(c.u + Math.cos(t) * rr, Math.min(0.97, Math.max(0, c.d + Math.sin(t) * rr * 0.24)));
+        if (a === 0) ctx.moveTo(q.x, q.y); else ctx.lineTo(q.x, q.y);
+      }
+      ctx.stroke();
+    });
+    dash(ctx, []);
+    if (motif === 'loop') {
+      [0.2, 1.75, 3.3, 4.85].forEach(t => {
+        const q = ground(c.u + Math.cos(t) * 0.62, c.d + Math.sin(t) * 0.62 * 0.24);
+        const q2 = ground(c.u + Math.cos(t + 0.08) * 0.62, c.d + Math.sin(t + 0.08) * 0.62 * 0.24);
+        arrowHead(ctx, q2.x, q2.y, Math.atan2(q2.y - q.y, q2.x - q.x), 11, P.accent, 2.2);
+      });
+    }
+  } else if (motif === 'horizon') {
+    ctx.strokeStyle = P.line; ctx.lineWidth = 1.4;
+    [-0.18, 0.18].forEach(u => { const a = ground(u, 0), b = ground(0, 1); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); });
+    ctx.strokeStyle = P.accent; dash(ctx, [12, 12]); ctx.lineWidth = 2.2;
+    const a = ground(0, 0), b = ground(0, 0.97); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); dash(ctx, []);
+    for (let k = 0; k < 4; k++) {
+      ctx.strokeStyle = k === 0 ? P.accent : rgba(P.ink, 0.28 - k * 0.05); ctx.lineWidth = k === 0 ? 1.8 : 1.1;
+      ctx.beginPath(); ctx.arc(vp.x, hy, F.h * (0.12 + k * 0.07), Math.PI, 0); ctx.stroke();
+    }
+  } else if (motif === 'guard') {
+    const c = blocks.find(b => b.isMain);
+    dash(ctx, [7, 7]);
+    const pts = [[c.u - 0.42, c.d - 0.22], [c.u + 0.42, c.d - 0.22], [c.u + 0.42, c.d + 0.2], [c.u - 0.42, c.d + 0.2]].map(([u, d]) => ground(u, Math.max(0, d)));
+    ctx.beginPath(); pts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y))); ctx.closePath(); ctx.stroke();
+    dash(ctx, []);
+    pts.forEach(q => { ctx.fillStyle = P.accent; ctx.fillRect(q.x - 3, q.y - 14, 6, 14); });
+  } else {
+    // flux, réseau, écho, couches : liaisons au sol entre les volumes
+    const order = blocks.slice().sort((a, b) => a.u - b.u);
+    const links = motif === 'network'
+      ? order.flatMap((a, i) => order.slice(i + 1).filter(b => Math.hypot(a.u - b.u, a.d - b.d) < 0.95).map(b => [a, b]))
+      : order.slice(1).map((b, i) => [order[i], b]);
+    dash(ctx, [10, 9]);
+    links.forEach(([a, b]) => {
+      const qa = ground(a.u, a.d), qb = ground(b.u, b.d);
+      ctx.beginPath(); ctx.moveTo(qa.x, qa.y);
+      bez(ctx, qa.x, qa.y + (bottom - hy) * 0.08, qb.x, qb.y + (bottom - hy) * 0.08, qb.x, qb.y);
+      ctx.stroke();
+    });
+    dash(ctx, []);
+    if (motif === 'flow') {
+      const last = order[order.length - 1];
+      const q = ground(last.u, last.d);
+      arrowHead(ctx, q.x, q.y, -0.25, 12, P.accent, 2.2);
+    }
+  }
+  ctx.restore();
+
+  // volumes (du plus lointain au plus proche) : face avant, face latérale vers le centre, toit
+  for (const b of blocks) {
+    const g = blockGeom(b);
+    const side = g.p.x < vp.x ? 'right' : 'left';
+    const ex = side === 'right' ? g.x1 : g.x0;
+    const bt = g.back(ex, g.yt), bb = g.back(ex, g.yb);
+    const t0 = g.back(g.x0, g.yt), t1 = g.back(g.x1, g.yt);
+    ctx.lineWidth = b.isMain ? 1.6 : 1.1;
+    ctx.strokeStyle = b.isMain ? rgba(P.ink, P.night ? 0.72 : 0.85) : P.line;
+    // côté
+    ctx.beginPath(); ctx.moveTo(ex, g.yt); ctx.lineTo(bt.x, bt.y); ctx.lineTo(bb.x, bb.y); ctx.lineTo(ex, g.yb); ctx.closePath();
+    ctx.fillStyle = P.side; ctx.fill(); ctx.stroke();
+    // toit
+    ctx.beginPath(); ctx.moveTo(g.x0, g.yt); ctx.lineTo(t0.x, t0.y); ctx.lineTo(t1.x, t1.y); ctx.lineTo(g.x1, g.yt); ctx.closePath();
+    ctx.fillStyle = P.top; ctx.fill(); ctx.stroke();
+    // face avant + niveaux
+    ctx.fillStyle = P.fill; ctx.fillRect(g.x0, g.yt, g.W, g.H); ctx.strokeRect(g.x0, g.yt, g.W, g.H);
+    const floors = Math.max(2, Math.round(g.H / Math.max(10, g.W * 0.16)));
+    ctx.strokeStyle = b.isMain ? rgba(P.ink, 0.28) : P.faint; ctx.lineWidth = 1;
+    for (let f = 1; f < floors; f++) {
+      const y = g.yt + (g.H * f) / floors;
+      ctx.beginPath(); ctx.moveTo(g.x0 + g.W * 0.08, y); ctx.lineTo(g.x1 - g.W * 0.08, y); ctx.stroke();
+    }
+    if (b.isMain && spec.motif === 'layers') {
+      ctx.strokeStyle = P.accent; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(g.x0, g.yt + g.H / floors); ctx.lineTo(g.x1, g.yt + g.H / floors); ctx.stroke();
+    }
+    b.g = g;
+  }
+  // écho : ondes entre les deux volumes principaux
+  if (motif === 'echo' && blocks.length >= 2) {
+    const [a, b2] = blocks.filter(x => x.d < 0.6).slice(0, 2);
+    if (a?.g && b2?.g) {
+      const pa = { x: a.g.p.x, y: a.g.yt }, pb = { x: b2.g.p.x, y: b2.g.yt };
+      const mx = (pa.x + pb.x) / 2, my = Math.min(pa.y, pb.y) - F.h * 0.12;
+      for (let k = 0; k < 3; k++) {
+        ctx.strokeStyle = k ? rgba(P.ink, 0.25) : P.accent; ctx.lineWidth = k ? 1.1 : 2;
+        dash(ctx, k ? [3, 7] : []);
+        ctx.beginPath(); ctx.moveTo(pa.x, pa.y - 6); ctx.quadraticCurveTo(mx, my - k * 22, pb.x, pb.y - 6); ctx.stroke();
+      }
+      dash(ctx, []);
+    }
+  }
+  // repère : pastille avec l'icône du sens de la slide, au-dessus du volume principal
+  const main = blocks.find(b => b.isMain);
+  if (main?.g) {
+    const R = Math.max(20, Math.min(F.w, F.h) * 0.085);
+    const cx = main.g.p.x, cy = Math.max(box.y + R + 18, main.g.yt - R * 1.9);
+    ctx.strokeStyle = P.accent; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(cx, cy + R); ctx.lineTo(cx, main.g.yt - 4); ctx.stroke();
+    circle(ctx, cx, main.g.yt - 4, 3.5); ctx.fillStyle = P.accent; ctx.fill();
+    circle(ctx, cx, cy, R); ctx.fillStyle = P.paper || P.fill; ctx.fill();
+    ctx.lineWidth = 1.8; ctx.strokeStyle = P.accent; ctx.stroke();
+    if (spec.icon) strokeIcon(ctx, spec.icon, cx, cy, R * 1.15, P.ink, Math.max(1.6, R * 0.05));
+    else { circle(ctx, cx, cy, R * 0.22); ctx.fillStyle = P.accent; ctx.fill(); }
+  }
+  // cadre de plan : filet intérieur et repères d'angle
+  if (mode === 'panel') {
+    const m = Math.max(14, Math.min(box.w, box.h) * 0.035), L = m * 1.3;
+    ctx.strokeStyle = rgba(P.ink, P.night ? 0.24 : (P.dark ? 0.35 : 0.4)); ctx.lineWidth = 1.2;
+    [[box.x + m, box.y + m, 1, 1], [box.x + box.w - m, box.y + m, -1, 1], [box.x + box.w - m, bottom - m, -1, -1], [box.x + m, bottom - m, 1, -1]].forEach(([x, y, sx, sy]) => {
+      ctx.beginPath(); ctx.moveTo(x, y + sy * L); ctx.lineTo(x, y); ctx.lineTo(x + sx * L, y); ctx.stroke();
+    });
+    if (P.night) {
+      const v = ctx.createRadialGradient(box.x + box.w / 2, box.y + box.h * 0.45, Math.min(box.w, box.h) * 0.3, box.x + box.w / 2, box.y + box.h * 0.45, Math.hypot(box.w, box.h) * 0.62);
+      v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.32)');
+      ctx.fillStyle = v; ctx.fillRect(box.x, box.y, box.w, box.h);
+    }
+    if (onDark) {
+      const v = ctx.createLinearGradient(0, box.y, 0, bottom);
+      v.addColorStop(0, 'rgba(0,0,0,0.25)'); v.addColorStop(0.5, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.35)');
+      ctx.fillStyle = v; ctx.fillRect(box.x, box.y, box.w, box.h);
+    }
+    grain(ctx, box.x, box.y, box.w, box.h, 0.04);
+  }
+  ctx.restore();
+  return true;
+}
+
+/* ---------- Famille « Typographique » : spécimen du mot clé de la slide ---------- */
+
+function drawGlyphVisual(ctx, box, spec, T, opts, mode) {
+  const bg = T.bg || '#0b0b0a';
+  const darkSlide = lum(bg) < 0.2;
+  const panel = mode === 'panel';
+  const base = panel ? (darkSlide ? mix(bg, T.ink || '#ffffff', 0.04) : (T.darkBar || T.ink || '#111111')) : null;
+  const ink = panel ? (darkSlide ? (T.ink || '#ece8e1') : '#ffffff') : (T.ink || '#111111');
+  const accent = panel && !darkSlide ? mix(T.accent, '#ffffff', 0.3) : (T.accent || '#b9a27a');
+  const F = opts.focus || box;
+  ctx.save();
+  ctx.beginPath();
+  if (opts.radius_px && ctx.roundRect) ctx.roundRect(box.x, box.y, box.w, box.h, opts.radius_px);
+  else ctx.rect(box.x, box.y, box.w, box.h);
+  ctx.clip();
+  if (base) { ctx.fillStyle = base; ctx.fillRect(box.x, box.y, box.w, box.h); }
+
+  const word = String(spec.word || '').trim() || '?';
+  const padX = F.w * 0.06;
+  // place réservée à la pastille de l'icône, au bout de la ligne de base
+  const iconRoom = spec.icon ? Math.min(F.h * 0.2, F.w * 0.12) : 0;
+  const maxW = F.w - padX * 2 - iconRoom;
+  let size = Math.min(F.h * 0.62, 420);
+  ctx.font = `400 ${size}px "Instrument Serif", Georgia, serif`;
+  let w = ctx.measureText(word).width;
+  if (w > maxW) { size = Math.max(28, size * maxW / w); ctx.font = `400 ${size}px "Instrument Serif", Georgia, serif`; w = ctx.measureText(word).width; }
+  const baseY = F.y + F.h * 0.5 + size * 0.3;
+  const x0 = F.x + (F.w - w - iconRoom) / 2;
+  // lignes de spécimen : capitales, hauteur d'x, ligne de base, jambage
+  const guides = [[-0.72, 0.12, [2, 8]], [-0.47, 0.12, [2, 8]], [0, 0.5, []], [0.22, 0.1, [2, 8]]];
+  guides.forEach(([k, a, d]) => {
+    ctx.strokeStyle = k === 0 ? rgba(accent, 0.7) : rgba(ink, a); ctx.lineWidth = k === 0 ? 1.4 : 1;
+    dash(ctx, d);
+    const y = Math.round(baseY + k * size) + 0.5;
+    ctx.beginPath(); ctx.moveTo(box.x, y); ctx.lineTo(box.x + box.w, y); ctx.stroke();
+  });
+  dash(ctx, []);
+  // mot au trait, première lettre pleine (accent discret)
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+  ctx.lineWidth = Math.max(1, size / 170);
+  ctx.strokeStyle = rgba(ink, 0.78);
+  ctx.strokeText(word, x0, baseY);
+  const first = word.charAt(0);
+  ctx.fillStyle = rgba(accent, 0.9);
+  ctx.fillText(first, x0, baseY);
+  // repères de chasse : traits verticaux aux bords du mot
+  ctx.strokeStyle = rgba(ink, 0.22); ctx.lineWidth = 1;
+  [x0, x0 + w].forEach(x => { ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, baseY - size * 0.86); ctx.lineTo(Math.round(x) + 0.5, baseY + size * 0.3); ctx.stroke(); });
+  // icône du sens, en petit, au bout de la ligne de base
+  if (spec.icon) {
+    const s2 = Math.max(18, Math.min(size * 0.34, iconRoom * 0.62));
+    const ix = x0 + w + iconRoom * 0.55;
+    circle(ctx, ix, baseY - s2 * 0.62, s2 * 0.66);
+    ctx.fillStyle = base || bg; ctx.fill();
+    ctx.strokeStyle = rgba(accent, 0.9); ctx.lineWidth = 1.3; ctx.stroke();
+    strokeIcon(ctx, spec.icon, ix, baseY - s2 * 0.62, s2 * 0.78, ink, Math.max(1.4, s2 * 0.045));
+  }
+  if (panel) grain(ctx, box.x, box.y, box.w, box.h, 0.05);
+  ctx.restore();
+  return true;
+}
+
 /**
  * Dessine un visuel génératif dans `box`, composition centrée dans `focus` (zone libre de texte).
- * @param {{icon?:string, motif?:string, seed?:number}} spec
+ * La famille dépend de la direction créative (voir genvisual.js) : symbole, architecture ou typographie.
+ * @param {{icon?:string, motif?:string, seed?:number, family?:string, word?:string}} spec
  */
 export function drawGenerativeVisual(ctx, box, spec = {}, T = {}, opts = {}) {
   const mode = opts.mode === 'emblem' ? 'emblem' : 'panel';
+  if (spec.family === 'real') return drawPlanVisual(ctx, box, spec, T, opts, mode);
+  if (spec.family === 'typo') return drawGlyphVisual(ctx, box, spec, T, opts, mode);
   const P = genPalette(T, mode);
   const F = opts.focus || box;
   const r = rng(spec.seed || 1);

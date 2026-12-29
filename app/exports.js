@@ -1,6 +1,7 @@
 /* Local zero-CDN exports: PDF (jsPDF), PPTX (PptxGenJS), PNG HD, and JSON. */
 
 import { renderSlideToCanvas } from './renderer.js';
+import { resolveFonts } from './engine/fontpairs.js';
 
 export function loadScript(src, check) {
   if (check()) return Promise.resolve();
@@ -82,6 +83,9 @@ export async function exportPptx(slides, meta) {
   ppt.defineLayout({ name: 'STUDIO_DA', width: sw, height: sh });
   ppt.layout = 'STUDIO_DA';
   ppt.author = meta.author || 'Studio Exécutif';
+  // Polices du thème PowerPoint = paire choisie (texte ajouté ensuite dans PowerPoint)
+  const F = resolveFonts(meta.fontPair);
+  ppt.theme = { headFontFace: F.display, bodyFontFace: F.text };
   const cv = document.createElement('canvas');
   try {
     for (let i = 0; i < slides.length; i++) {
