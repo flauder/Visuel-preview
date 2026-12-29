@@ -1090,7 +1090,12 @@ bindPills('pills-tone', v => { state.tone = v; saveLocal(); });
 bindPills('pills-format', v => { state.format = v; saveLocal(); });
 bindPills('pills-style', v => { state.imageStyle = v; saveLocal(); });
 $('audience-custom')?.addEventListener('input', e => { state.customAudience = e.target.value; saveLocal(); });
-$('pages-select').addEventListener('change', e => { state.pageCount = e.target.value === 'auto' ? 'auto' : (Number(e.target.value) || 'auto'); saveLocal(); });
+$('pages-select').addEventListener('change', e => {
+  state.pageCount = e.target.value === 'auto' ? 'auto' : (Number(e.target.value) || 'auto');
+  saveLocal();
+  // Un support existe déjà : changer le nombre de pages le reconstruit aussitôt
+  if (state.slides.length && $('idea-input').value.trim() && !state.generating) $('btn-analyze').click();
+});
 $('idea-input').addEventListener('input', e => { state.idea = e.target.value; saveLocal(); });
 $('author-input').addEventListener('input', e => { state.author = e.target.value.trim(); saveLocal(); });
 
@@ -1252,6 +1257,11 @@ $('btn-analyze').addEventListener('click', async () => {
     }
     state.active = 0;
     saveLocal(true);
+    const wanted = Number(state.pageCount);
+    const built = (state.slides || []).length;
+    if (wanted > 0 && built < wanted) {
+      fallbackNote = [fallbackNote, `Votre texte contient de quoi faire ${built} pages : je n’ajoute pas de page de remplissage. Ajoutez des idées pour en avoir ${wanted}.`].filter(Boolean).join(' ');
+    }
     setStatus('stage1-status', fallbackNote);
     renderDaBox();
     $('da-box').scrollIntoView({ behavior: 'smooth', block: 'start' });

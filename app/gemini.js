@@ -81,7 +81,9 @@ export async function analyzeWithDA({ idea, audience = 'Dirigeants', objective =
   const effObjective = s.objective || objective;
   const effTone = s.tone || tone;
   const effFormat = s.format || format;
-  const effPageCount = brief.plan.length ? brief.plan.length : (s.pageCount || pageCount);
+  const userPages = explicitPageCount(pageCount);
+  if (userPages && brief.plan.length > userPages) brief.plan = fitPlanToCount(brief.plan, userPages);
+  const effPageCount = userPages || (brief.plan.length ? brief.plan.length : (s.pageCount || pageCount || 'auto'));
   const palette = resolvePalette(s);
 
   const styleDesc = STYLE_PROMPTS[imageStyle] || STYLE_PROMPTS.photoreal;
@@ -686,6 +688,37 @@ export async function urlToSafeDataUrl(url, fallbackThumb = '', signal = null) {
   return null;
 }
 
+
+/* Nombre de pages choisi par l'utilisateur : il prime sur le découpage du texte.
+   Trop d'idées → les idées voisines sont regroupées (rien n'est perdu) ; pas assez → aucune page de remplissage. */
+export function explicitPageCount(pageCount) {
+  const n = Number(pageCount);
+  return Number.isFinite(n) && n >= 1 ? Math.round(n) : 0;
+}
+
+export function fitPlanToCount(plan, count) {
+  const n = explicitPageCount(count);
+  if (!n || !Array.isArray(plan) || plan.length <= n || n < 3) return plan;
+  const first = plan[0];
+  const last = plan[plan.length - 1];
+  const middle = plan.slice(1, -1);
+  const slots = n - 2;
+  const groups = Array.from({ length: slots }, () => []);
+  middle.forEach((it, i) => groups[Math.floor(i * slots / middle.length)].push(it));
+  const merged = groups.filter(g => g.length).map(g => {
+    if (g.length === 1) return g[0];
+    // Une slide de données ou une citation garde sa forme : les autres idées passent en piliers
+    const lead = g.find(it => (it.chartLines?.length >= 2) || it.quote) || null;
+    if (lead) return lead;
+    return {
+      title: g[0].title,
+      caption: '',
+      bullets: g.map(it => [it.title, it.caption].filter(Boolean).join(' | ')).slice(0, 6)
+    };
+  });
+  return [first, ...merged, last];
+}
+
 function buildSlideFromPlanItem(item, idx, total) {
   const hasUserChart = Array.isArray(item.chartLines) && item.chartLines.length >= 2;
   const pillars = Array.isArray(item.bullets) ? item.bullets.slice(0, 6) : [];
@@ -721,7 +754,9 @@ export function generateLocalStoryboard({ idea, audience = 'Dirigeants', objecti
   const effAudience = settings.audience || audience || 'Dirigeants';
   const effObjective = settings.objective || objective || 'expliquer';
   const effTone = settings.tone || tone || 'sobre';
-  const effPages = parsed.plan.length ? parsed.plan.length : (settings.pageCount || pageCount);
+  const userPages = explicitPageCount(pageCount);
+  if (userPages && parsed.plan.length > userPages) parsed.plan = fitPlanToCount(parsed.plan, userPages);
+  const effPages = userPages || (parsed.plan.length ? parsed.plan.length : (settings.pageCount || pageCount));
   const styleDesc = STYLE_PROMPTS[imageStyle] || STYLE_PROMPTS.photoreal;
   const palette = resolvePalette(settings);
 
@@ -781,9 +816,33 @@ export function generateLocalStoryboard({ idea, audience = 'Dirigeants', objecti
       image: ''
     });
 
-    const midCount = Math.max(1, target - 2);
+    // Jamais de page de remplissage : on s'arrête aux idées réellement présentes ;
+    // s'il y a plus d'idées que de pages, les idées voisines sont regroupées en piliers.
+    const midCount = Math.max(1, Math.min(target - 2, points.length || 1));
+    if (points.length > midCount) {
+      const grouped = Array.from({ length: midCount }, () => []);
+      points.forEach((pt, i) => grouped[Math.floor(i * midCount / points.length)].push(pt));
+      points = grouped.map(g => g.length === 1 ? g[0] : g);
+    }
     for (let i = 0; i < midCount; i++) {
-      const txt = points[i] || `Point clé n°${i + 1} : ${title}`;
+      if (Array.isArray(points[i])) {
+        const parts = points[i].map(t => {
+          const c = t.indexOf(':');
+          return c > 3 && c < 60 ? [t.slice(0, c).trim(), t.slice(c + 1).trim()] : [t.trim(), ''];
+        });
+        const rest = parts.slice(1, 7).map(([h, d]) => [h, d].filter(Boolean).join(' | '));
+        rawSlides.push({
+          kind: rest.length >= 2 ? 'pillars' : 'photo',
+          title: parts[0][0].length <= 80 ? parts[0][0] : parts[0][0].slice(0, 80),
+          caption: rest.length >= 2 ? parts[0][1] : [parts[0][1], ...rest].filter(Boolean).join(' '),
+          pillars: rest.length >= 2 ? rest : [],
+          visualMetaphor: '',
+          imagePrompt: '',
+          image: ''
+        });
+        continue;
+      }
+      const txt = points[i] || title;
       const colonIdx = txt.indexOf(':');
       let sTitle = txt;
       let sCaption = '';
@@ -806,6 +865,21 @@ export function generateLocalStoryboard({ idea, audience = 'Dirigeants', objecti
         imagePrompt: `${styleDesc}. Subject: ${txt.slice(0, 140)}`,
         image: ''
       });
+    }
+
+    // Plus de pages demandées que d'idées : pages de structure tirées du texte lui-même
+    // (sommaire après la couverture, essentiel à retenir avant la clôture), jamais de contenu inventé.
+    const headOf = t => { const c = t.indexOf(':'); return (c > 3 && c < 60 ? t.slice(0, c) : t).trim().slice(0, 70); };
+    const flatPoints = points.flat().filter(Boolean);
+    const want = target - 2;
+    let have = rawSlides.length - 1;
+    if (have < want && flatPoints.length >= 2) {
+      rawSlides.splice(1, 0, { kind: 'pillars', title: 'Au programme', caption: '', pillars: flatPoints.slice(0, 6).map(headOf), visualMetaphor: '', imagePrompt: '', image: '' });
+      have++;
+    }
+    if (have < want && flatPoints.length >= 3) {
+      rawSlides.push({ kind: 'pillars', title: 'L’essentiel à retenir', caption: '', pillars: flatPoints.slice(0, 6).map(headOf), visualMetaphor: '', imagePrompt: '', image: '' });
+      have++;
     }
 
     rawSlides.push({

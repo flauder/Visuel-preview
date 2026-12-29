@@ -184,8 +184,11 @@ test('gemini.js: generateLocalStoryboard fonctionne pour 1, 6 et 12 pages', () =
   assert.equal(six.slides[0].kind, 'cover');
   assert.equal(six.slides.at(-1).kind, 'closing');
 
+  // Comportement volontairement changé (29/12/2026) : plus de pages « Point clé n°X » de remplissage.
+  // Avec 4 idées, 12 pages demandées donnent couverture + sommaire + 4 idées + essentiel + clôture.
   const twelve = generateLocalStoryboard({ idea, audience: 'Équipe interne', pageCount: 12, imageStyle: 'mixed' });
-  assert.equal(twelve.slides.length, 12);
+  assert.equal(twelve.slides.length, 8);
+  assert.ok(!JSON.stringify(twelve.slides).includes('Point clé n°'));
   assert.equal(twelve.slides[0].kind, 'cover');
   assert.equal(twelve.slides.at(-1).kind, 'closing');
 });
