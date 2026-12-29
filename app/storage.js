@@ -98,6 +98,27 @@ export function clearStoredImages() {
   });
 }
 
+/** Nouveau projet : métadonnées du projet (localStorage) et images (IndexedDB) effacées, APRÈS les
+ * sauvegardes déjà en file (aucune écriture en cours ne peut faire réapparaître l'ancien projet). */
+export function clearProjectState() {
+  return STORAGE_enqueueWrite(async () => {
+    try {
+      localStorage.removeItem(STORAGE_STATE_KEY);
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k && /^studio\.pwa\.v\d+\.state$/.test(k)) localStorage.removeItem(k);
+      }
+    } catch { /* stockage indisponible */ }
+    const db = await STORAGE_openDb();
+    if (!db) return;
+    try {
+      await STORAGE_tx(db, 'readwrite', store => store.clear());
+    } catch {} finally {
+      try { db.close(); } catch {}
+    }
+  });
+}
+
 /**
  * Transactional, content-addressed save (C-01):
  * 1. Compute stable hash keys (`img_<hash>_<len>`).

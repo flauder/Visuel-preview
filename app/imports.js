@@ -89,6 +89,8 @@ export async function listImports() {
 }
 export const saveImport = rec => withStore('readwrite', s => s.put(rec)).catch(() => null);
 export const deleteImport = id => withStore('readwrite', s => s.delete(id)).catch(() => null);
+/** Base des fichiers importés vidée entièrement (Nouveau projet). */
+export const clearImportsStore = () => withStore('readwrite', s => s.clear()).catch(() => null);
 
 /* ---------- Outils canvas ---------- */
 

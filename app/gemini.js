@@ -1039,3 +1039,21 @@ Les numéros de slide commencent à 1. N'invente aucun chiffre. Renvoie uniqueme
 Deck : ${JSON.stringify(deckSummary)}
 Demande : ${JSON.stringify(String(instruction || '').slice(0, 500))}`, { temperature: 0.2, fetchImpl });
 }
+
+/** « Ajouter sur cette slide » : Gemini réécrit UNE slide en intégrant le texte saisi (contenu ou consigne).
+ * La réponse est contrôlée par validateSlideRewrite (champs, longueurs, aucun chiffre absent du texte ou du deck). */
+export async function rewriteSlideWithGemini(slide, text, { mode = 'content', deckTitles = [], signal = null, fetchImpl = null } = {}) {
+  const s = slide || {};
+  const cur = {
+    kind: s.kind, title: s.title || '', caption: s.caption || '', quote: s.quote || '', leftCol: s.leftCol || '', rightCol: s.rightCol || '',
+    chartData: s.chartData || '', pillars: Array.isArray(s.pillars) ? s.pillars : [], cycleSteps: Array.isArray(s.cycleSteps) ? s.cycleSteps : []
+  };
+  const what = mode === 'instruction'
+    ? `Applique cette consigne à la slide : ${JSON.stringify(String(text || '').slice(0, 800))}.`
+    : `Intègre ce texte à la slide, à la place la plus naturelle selon sa forme (pilier « Titre | description », étape, ligne de graphique « Libellé : valeur », chiffre clé « valeur | libellé », citation, conclusion) : ${JSON.stringify(String(text || '').slice(0, 1200))}.`;
+  return geminiJson(`Tu es le directeur artistique d'une présentation exécutive en français. ${what}
+Règles : garde la forme de la slide (${JSON.stringify(s.kind || 'photo')}) ; titre court (160 caractères au plus) ; conclusion de 220 caractères au plus ; 6 éléments de liste au plus ; n'utilise AUCUN chiffre qui n'apparaît ni dans le texte saisi ni dans la slide ; français impeccable, sans emoji.
+Renvoie uniquement les champs modifiés, en JSON : {"title"?: "...", "caption"?: "...", "quote"?: "...", "leftCol"?: "valeur | libellé", "rightCol"?: "...", "chartData"?: "Libellé : valeur\\n…", "pillars"?: ["Titre | description"], "cycleSteps"?: ["..."]}.
+Slide actuelle : ${JSON.stringify(cur)}
+Autres pages du support : ${JSON.stringify((deckTitles || []).slice(0, 50))}`, { temperature: 0.3, fetchImpl, signal });
+}

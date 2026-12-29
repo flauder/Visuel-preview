@@ -1,5 +1,5 @@
 /* Studio Editorial — assets locaux uniquement ; zéro API externe. */
-const VERSION='studio-editorial-v7.13';
+const VERSION='studio-editorial-v7.14';
 const CORE=[
  './',
  './index.html',
@@ -51,6 +51,7 @@ const CORE=[
  './app/engine/dirsync.js',
  './app/engine/chartdata.js',
  './app/engine/projectfile.js',
+ './app/engine/slideadd.js',
  './fonts/instrument-serif-latin-400-normal.woff2',
  './fonts/inter-latin-400-normal.woff2','./fonts/inter-latin-500-normal.woff2','./fonts/inter-latin-600-normal.woff2','./fonts/inter-latin-700-normal.woff2','./fonts/inter-latin-800-normal.woff2',
  './fonts/inter-latin-ext-400-normal.woff2','./fonts/inter-latin-ext-500-normal.woff2','./fonts/inter-latin-ext-600-normal.woff2','./fonts/inter-latin-ext-700-normal.woff2','./fonts/inter-latin-ext-800-normal.woff2',

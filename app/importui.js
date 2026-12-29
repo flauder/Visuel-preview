@@ -1,7 +1,7 @@
 /* Interface d'import (écran Brief) et galerie d'images (Studio).
  * Tout est extrait localement (app/imports.js) : aucun envoi, aucune IA. */
 
-import { processFile, listImports, saveImport, deleteImport, galleryOf, kindOfFile, ACCEPT_ATTR, MAX_IMPORTS } from './imports.js';
+import { processFile, listImports, saveImport, deleteImport, clearImportsStore, galleryOf, kindOfFile, ACCEPT_ATTR, MAX_IMPORTS } from './imports.js';
 import { analyzeColumn, dataBlockHeader, buildDataBlock, upsertBlock, splitDataBlocks, insertDataSlides } from './engine/tabular.js';
 import { assignPhotos } from './engine/photo.js';
 import { MAX_IMPORTED_SLIDES } from './engine/normalize.js';
@@ -13,6 +13,7 @@ const CHART_LABEL = { line: 'Courbe', bar: 'Barres', donut: 'Anneau' };
 let D = null;           // dépendances fournies par main.js
 let records = [];       // fichiers importés (persistés dans IndexedDB)
 const pending = new Map(); // id provisoire → nom, pendant la lecture
+let importEpoch = 0;     // incrémenté par « Nouveau projet » : une lecture en cours est alors abandonnée
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 const el = id => document.getElementById(id);
@@ -169,18 +170,22 @@ async function addFiles(fileList) {
   jobs.forEach(j => pending.set(j.tmp, j.f.name));
   renderSourceList();
   let briefChanged = false;
+  const epoch = importEpoch;
   // Lecture une par une : le navigateur reste fluide, l'ordre d'ajout est conservé
   for (const { f, tmp } of jobs) {
     const rec = await processFile(f, {
       onProgress: msg => { const p = document.querySelector(`[data-progress="${tmp}"]`); if (p) p.textContent = msg; }
     });
     pending.delete(tmp);
+    // Projet remis à zéro pendant la lecture : le fichier n'est ni gardé ni enregistré
+    if (epoch !== importEpoch) return;
     records.push(rec);
     if (rec.status === 'ok') {
       if (rec.type === 'pdf' && !rec.pdf.scanned) { insertPdfBrief(rec); briefChanged = true; }
       if (rec.table) { syncTableBrief(rec); briefChanged = true; }
     }
     await saveImport(rec);
+    if (epoch !== importEpoch) { await deleteImport(rec.id); return; }
     renderSourceList();
   }
   renderGallery();
@@ -195,6 +200,16 @@ async function removeRecord(id) {
   if (rec.table?.header) D.setIdea(upsertBlock(D.getIdea(), rec.table.header, ''));
   records = records.filter(r => r.id !== id);
   await deleteImport(id);
+  renderSourceList();
+  renderGallery();
+}
+
+/** Nouveau projet : liste, galerie, lectures en cours et base IndexedDB vidées, sans toucher au brief ni au statut. */
+export async function resetImports() {
+  importEpoch++;
+  records = [];
+  pending.clear();
+  await clearImportsStore();
   renderSourceList();
   renderGallery();
 }

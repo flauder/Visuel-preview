@@ -102,6 +102,7 @@
         <div class="btn-row cta-row">
           <button type="button" class="btn btn-accent btn-lg" id="btn-analyze" data-icon="sparkles">Analyser avec mon DA</button>
           <button type="button" class="btn btn-quiet" id="btn-demo" data-icon="play">Voir l’exemple « Agent IA »</button>
+          <button type="button" class="btn btn-quiet hidden" id="btn-new-project-home" data-icon="file-plus" title="Tout effacer et commencer un nouveau projet">Nouveau projet</button>
           <span class="kbd-inline"><kbd>Ctrl</kbd><kbd>Entrée</kbd> pour analyser</span>
         </div>
         <div id="stage1-status" class="status-banner hidden" role="status" aria-live="polite"></div>
@@ -213,6 +214,7 @@
       </div>
       <div class="studio-actions">
         <div class="tool-group" role="group" aria-label="Fichier projet">
+          <button type="button" class="btn btn-ghost btn-sm btn-new" id="btn-new-project" data-icon="file-plus" title="Tout effacer et commencer un nouveau projet">Nouveau projet</button>
           <button type="button" class="btn btn-quiet btn-sm" id="btn-save-json" data-icon="save" title="Enregistrer le projet (.json)">Enregistrer</button>
           <button type="button" class="btn btn-quiet btn-sm" id="btn-load-json" data-icon="folder" title="Ouvrir un projet (.json)">Ouvrir</button>
         </div>
@@ -268,17 +270,20 @@
           <p id="slide-why" class="why-box"></p>
         </div>
 
-        <div class="edit-bar command">
-          <label class="sr-only" for="edit-command">Retouche en langage naturel</label>
+        <div class="edit-bar command add-bar" id="add-bar">
+          <div class="add-head">
+            <label class="add-label" for="edit-command">Ajouter sur cette slide</label>
+            <span id="add-scope" class="add-scope">Slide 01</span>
+            <button type="button" class="btn btn-quiet btn-sm add-undo" id="btn-undo" data-icon="undo-2" disabled title="Annuler la dernière modification (Ctrl+Z)">Annuler</button>
+          </div>
           <div class="ov-search command-row">
-            <span class="command-ico" data-icon="terminal" aria-hidden="true"></span>
-            <input id="edit-command" class="txt" type="text" autocomplete="off" placeholder="Demandez une retouche : « passe la slide 3 en radar », « image plus chaleureuse », « ajoute une citation après la 2 »">
-            <button type="button" class="btn btn-icon" id="btn-mic-edit" data-icon="mic" aria-label="Dicter une retouche" title="Dicter une retouche"></button>
+            <textarea id="edit-command" class="txt" rows="1" autocomplete="off" spellcheck="true" placeholder="Un texte à intégrer ou une consigne pour cette slide"></textarea>
+            <button type="button" class="btn btn-icon" id="btn-mic-edit" data-icon="mic" aria-label="Dicter un texte ou une consigne" title="Dicter un texte ou une consigne"></button>
             <button type="button" class="btn btn-accent btn-sm" id="btn-apply-edit" data-icon="corner-down-left">Appliquer</button>
           </div>
           <div class="command-foot">
-            <p id="edit-feedback" class="ov-msg hidden"></p>
-            <p class="kbd-hint"><kbd>←</kbd><kbd>→</kbd> naviguer · <kbd>Ctrl</kbd><kbd>K</kbd> retouche · <kbd>Ctrl</kbd><kbd>Entrée</kbd> appliquer · <kbd>Ctrl</kbd><kbd>Maj</kbd><kbd>E</kbd> exporter · glisser sur la photo pour recadrer</p>
+            <div id="edit-feedback" class="ov-msg add-feedback hidden" role="status" aria-live="polite"></div>
+            <p class="kbd-hint"><kbd>Entrée</kbd> appliquer · <kbd>Maj</kbd><kbd>Entrée</kbd> à la ligne · <kbd>Ctrl</kbd><kbd>Z</kbd> annuler · <kbd>Ctrl</kbd><kbd>K</kbd> écrire ici · <kbd>←</kbd><kbd>→</kbd> naviguer</p>
           </div>
         </div>
         <div id="stage3-status" class="status-banner hidden" role="status" aria-live="polite"></div>
@@ -632,8 +637,24 @@
     </div>
     <label class="src-check bg-ai"><input type="checkbox" id="bg-ai-allowed"> Autoriser les générations IA en arrière-plan (directions non affichées, facturées par votre fournisseur)</label>
     <div class="row-end">
-      <button type="button" class="btn btn-quiet btn-sm" id="btn-clear-key">Effacer</button>
+      <button type="button" class="btn btn-quiet btn-sm" id="btn-clear-key" data-icon="trash" title="Supprimer les clés enregistrées dans ce navigateur">Effacer mes clés</button>
       <button type="submit" value="save" class="btn btn-accent btn-sm">Enregistrer</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Nouveau projet : remise à zéro complète -->
+<dialog id="reset-dialog">
+  <form method="dialog" class="modal-body">
+    <p class="eyebrow">Nouveau projet</p>
+    <h2>Tout effacer et repartir de zéro ?</h2>
+    <p>Le brief, l’analyse, le storyboard, les slides des trois directions, les images générées, les fichiers importés, la palette et le logo de marque seront supprimés de ce navigateur. Cette action est définitive.</p>
+    <p class="reset-keep"><span data-icon="shield-check" aria-hidden="true"></span>Vos clés et préférences sont conservées (clés API, interface claire ou sombre, polices, réglages).</p>
+    <p id="reset-status" class="ov-msg hidden" role="status" aria-live="polite"></p>
+    <div class="row-end">
+      <button type="submit" value="cancel" class="btn btn-quiet btn-sm" id="btn-reset-cancel">Annuler</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="btn-reset-save" data-icon="save">Enregistrer d’abord (.json)</button>
+      <button type="button" class="btn btn-danger btn-sm" id="btn-reset-confirm" data-icon="trash">Tout effacer</button>
     </div>
   </form>
 </dialog>
@@ -697,6 +718,8 @@
     </div>
   </form>
 </dialog>
+
+<div id="app-toast" class="app-toast hidden" role="status" aria-live="polite"></div>
 
 <input type="file" id="file-logo" accept="image/png,image/jpeg,image/webp,image/svg+xml" class="hidden">
 <input type="file" id="file-photo" accept="image/png,image/jpeg,image/webp" class="hidden">

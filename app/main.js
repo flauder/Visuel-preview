@@ -1,17 +1,17 @@
 /* Studio Exécutif PWA — Main controller (Mobile + PC, 3 free Voice Modes, Gemini DA + Local Fallback). */
 
 import { isVoiceSupported, createDictation, speak, stopSpeaking, detectVoiceCommand } from './voice.js';
-import { generatePostWithGemini, interpretEditWithGemini, getGeminiKey, setGeminiKey, getPexelsKey, setPexelsKey, setPexelsOrientation, analyzeWithDA, generateLocalStoryboard, generateImageWithGemini, verifyImageWithGemini, generateFreeImagePollinations, searchFreePhotosMulti, urlToSafeDataUrl, STYLE_PROMPTS } from './gemini.js';
+import { generatePostWithGemini, interpretEditWithGemini, rewriteSlideWithGemini, getGeminiKey, setGeminiKey, getPexelsKey, setPexelsKey, setPexelsOrientation, analyzeWithDA, generateLocalStoryboard, generateImageWithGemini, verifyImageWithGemini, generateFreeImagePollinations, searchFreePhotosMulti, urlToSafeDataUrl, STYLE_PROMPTS } from './gemini.js';
 import { renderSlideToCanvas, clearImgCache, THEMES, VISUAL_STYLES, FONT_STYLES, BG_TEXTURES, CORNER_STYLES, SLIDE_KINDS, getDefaultChartData, onFontFallback } from './renderer.js';
 import { analyzePitch } from './coach.js';
 import { exportPdf, exportPptx, exportPng, exportJson } from './exports.js';
 import { fitProjectFile, checkProjectFileSize, PROJECT_FORMAT } from './engine/projectfile.js';
-import { saveProjectState, loadProjectState, compressImageDataUrl, resolvePendingImages } from './storage.js';
+import { saveProjectState, loadProjectState, compressImageDataUrl, resolvePendingImages, clearProjectState } from './storage.js';
 import { normalizeSlide, normalizeDiagnostic, normalizeDeckPayload, normalizeProject, normalizePalette, safeJsonParse, MAX_IMPORTED_SLIDES, VALID_KINDS } from './engine/normalize.js';
 import { applyToAllDirections, syncTextAcross, contentSnapshot, contentDiff } from './engine/dirsync.js';
 import { checkImageLimits, checkDataUrlLimits, MAX_IMAGE_BYTES } from './engine/imgheader.js';
 import { preloadLexicon, hashSlideText, getLexicon } from './engine/semantic.js';
-import { initImports, prepareAnalysis, withDataSlides, placePhotos, renderGallery, renderSourceList } from './importui.js';
+import { initImports, prepareAnalysis, withDataSlides, placePhotos, renderGallery, renderSourceList, resetImports } from './importui.js';
 import { analyzeDeck } from './engine/narrative.js';
 import { preloadMetaphors, generateConceptsForDeck, buildThreeDirections } from './engine/creative.js';
 import { getUniverse, familyToKind, computeSlideLayout, resolvePalette } from './engine/layout.js';
@@ -22,6 +22,8 @@ import { getOpenAIKey, setOpenAIKey, generateImageWithOpenAI } from './openai.js
 import { buildLinkedInPost, validateGeminiPost } from './engine/post.js';
 import { slideDataIssues, exportIssuesMessage } from './engine/chartdata.js';
 import { parseEditCommand, sanitizeActions } from './engine/edit.js';
+import { classifySlideText, isDeckLevel, integrateContent, applyLocalInstruction, meaningShift, validateSlideRewrite, snapshotDeck, restoreDeckLists, createHistory, formHint } from './engine/slideadd.js';
+import { clearDiagramCache } from './infographic.js';
 import { normalizeHumorBeats } from './engine/animate.js';
 import { extractDominantColors, buildBrandPalette, brandToThemePalette } from './engine/brand.js';
 import { imageConceptsForDirection, collectUsedUrls, missingImageIndices, packDirections, migrateProject } from './engine/dirimages.js';
@@ -92,6 +94,10 @@ const state = {
   exporting: false,
   stopRequested: false
 };
+// Valeurs d'un projet vierge (« Nouveau projet ») : copie prise avant toute restauration
+const INITIAL_STATE = JSON.parse(JSON.stringify(state));
+// Vrai pendant « Nouveau projet » : aucune sauvegarde n'est alors écrite
+let resetting = false;
 
 // Appelée à chaque changement d'état (chargement d'une slide, génération, export, rendu des miniatures),
 // regroupée sur la prochaine image : plus de scrutation du DOM 5 fois par seconde au repos.
@@ -346,6 +352,8 @@ async function retryPendingImages() {
 }
 
 function saveLocal(immediate = false) {
+  // Remise à zéro en cours : aucune écriture ne doit faire réapparaître l'ancien projet
+  if (resetting) return;
   markUserMutated();
   const write = async () => {
     try { await retryPendingImages(); } catch { /* nouvelle tentative à la prochaine sauvegarde */ }
@@ -533,6 +541,7 @@ function goStep(n) {
   if (n === 2) renderStoryboard();
   if (n === 3) { renderStudio(true).then(() => maybeAutoGenerateImages()); }
   if (n === 4) renderCoachView();
+  updateNewProjectButtons();
   window.scrollTo({ top: 0, behavior: n >= 3 ? 'auto' : 'smooth' });
 }
 
@@ -619,12 +628,23 @@ async function renderThumbs() {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'thumb' + (isWide ? ' wide' : '') + (i === state.active ? ' active' : '');
-      btn.onclick = () => { state.active = i; hidePhotoPicker(); renderStudio(false); };
+      btn.onclick = e => {
+        const add = !!e.target.closest?.('.thumb-add');
+        state.active = i; hidePhotoPicker(); renderStudio(false);
+        if (add) focusAddField();
+      };
+      btn.setAttribute('aria-label', `Slide ${i + 1}`);
       const img = document.createElement('img');
       img.src = tmp.toDataURL('image/jpeg', 0.42);
       const sp = document.createElement('span');
       sp.textContent = String(i + 1);
-      btn.append(img, sp);
+      // Raccourci au survol : sélectionne la slide et place le curseur dans « Ajouter sur cette slide »
+      const plus = document.createElement('span');
+      plus.className = 'thumb-add';
+      plus.dataset.icon = 'plus';
+      plus.title = 'Ajouter sur cette slide';
+      plus.setAttribute('aria-hidden', 'true');
+      btn.append(img, sp, plus);
       root.append(btn);
     }
   } finally {
@@ -778,6 +798,7 @@ async function renderStudio(rebuildThumbs = false) {
 
   const kind = s.kind || 'photo';
   updateKindBadge(kind);
+  syncAddScope(activeIdx, kind);
   syncShapePills(kind);
   syncThemePills();
   syncVStylePills();
@@ -1249,7 +1270,7 @@ $('pages-select').addEventListener('change', async e => {
   }
   saveLocal();
 });
-$('idea-input').addEventListener('input', e => { state.idea = e.target.value; saveLocal(); });
+$('idea-input').addEventListener('input', e => { state.idea = e.target.value; saveLocal(); updateNewProjectButtons(); });
 $('author-input').addEventListener('input', e => { state.author = e.target.value.trim(); saveLocal(); });
 
 document.querySelectorAll('[data-step]').forEach(b => b.addEventListener('click', () => goStep(Number(b.dataset.step))));
@@ -2331,6 +2352,9 @@ document.addEventListener('keydown', e => {
       if ($('edit-command').value.trim()) runEditCommand(); else $('edit-command').focus();
       return;
     }
+    if (mod && !e.shiftKey && !e.altKey && (e.key === 'z' || e.key === 'Z') && !inField) {
+      e.preventDefault(); undoLast(); return;
+    }
     if ((mod && (e.key === 'k' || e.key === 'K')) || (!inField && e.key === '/')) {
       e.preventDefault(); $('edit-command').focus(); $('edit-command').select(); return;
     }
@@ -2402,6 +2426,7 @@ loadProjectState().then(saved => {
     syncControlsFromState();
     renderDaBox();
     updateTabAvailability();
+    updateNewProjectButtons();
     if (state.brandPalette) $('btn-brand-clear')?.classList.remove('hidden');
     if (saved.slides.length > MAX_IMPORTED_SLIDES) {
       setStatus('stage1-status', `Projet enregistré de ${saved.slides.length} pages : seules les ${MAX_IMPORTED_SLIDES} premières sont reprises (limite commune).`, 'err');
@@ -2512,12 +2537,258 @@ $('btn-post-gemini')?.addEventListener('click', async () => {
   }
 });
 
-// ---- Retouche en langage naturel (F10)
-function editFeedback(msg, isErr = false) {
+// ---- Ajouter sur cette slide (texte ou consigne) et retouche en langage naturel (F10)
+/** Message sous la barre, avec boutons d'action facultatifs ({ label, icon, primary, onClick }). */
+function editFeedback(msg, isErr = false, actions = []) {
   const el = $('edit-feedback');
-  el.textContent = msg;
+  el.textContent = '';
+  const t = document.createElement('span');
+  t.className = 'fb-text';
+  t.textContent = msg;
+  el.append(t);
+  if (actions.length) {
+    const box = document.createElement('span');
+    box.className = 'fb-acts';
+    for (const a of actions) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `btn btn-sm ${a.primary ? 'btn-accent' : 'btn-ghost'}`;
+      if (a.icon) b.dataset.icon = a.icon;
+      b.textContent = a.label;
+      b.addEventListener('click', () => { b.disabled = true; a.onClick(); });
+      box.append(b);
+    }
+    el.append(box);
+  }
   el.classList.toggle('err-text', isErr);
   el.classList.remove('hidden');
+}
+function hideEditFeedback() { $('edit-feedback')?.classList.add('hidden'); }
+
+/* Historique d'annulation : états des slides des trois directions avant chaque modification faite par
+ * « Ajouter sur cette slide » ou par la retouche (20 états au plus). Ctrl+Z hors champ de saisie. */
+const undoHistory = createHistory(20);
+let slideTextBusy = false;
+let slideTextAbort = null;
+function deckListsNow() {
+  syncDirectionSlides();
+  return state.directions?.length ? state.directions.map((d, i) => (i === state.activeDirection ? state.slides : (Array.isArray(d?.slides) ? d.slides : []))) : [state.slides];
+}
+function updateUndoButton() {
+  const b = $('btn-undo');
+  if (!b) return;
+  const top = undoHistory.peek();
+  b.disabled = !top || slideTextBusy;
+  b.title = top ? `Annuler : ${top.label} (Ctrl+Z)` : 'Rien à annuler';
+}
+function pushUndo(label) {
+  syncDirectionSlides();
+  undoHistory.push(snapshotDeck({ slides: state.slides, directions: state.directions, activeDirection: state.activeDirection, active: state.active }, label));
+  updateUndoButton();
+}
+function dropUndo() { undoHistory.pop(); updateUndoButton(); }
+async function undoLast() {
+  if (slideTextBusy) return;
+  const snap = undoHistory.pop();
+  updateUndoButton();
+  if (!snap) { editFeedback('Rien à annuler.'); return; }
+  const lists = restoreDeckLists(snap, deckListsNow());
+  if (state.directions?.length && lists.length === state.directions.length) {
+    state.directions.forEach((d, i) => { if (d) d.slides = lists[i]; });
+    state.slides = state.directions[state.activeDirection].slides;
+  } else {
+    state.slides = lists[0];
+    syncDirectionSlides();
+  }
+  // Annulation : toute requête d'image ou de réécriture en cours sur l'ancien état est abandonnée
+  bumpDeckVersion();
+  state.active = snap.active;
+  clampActive();
+  if (snap.activeDirection !== state.activeDirection && state.directions?.[snap.activeDirection]) await switchDirection(snap.activeDirection);
+  saveLocal(true);
+  await renderStudio(true);
+  editFeedback(`Annulé : ${snap.label}.${undoHistory.size ? ' Annuler encore : Ctrl+Z.' : ''}`);
+}
+$('btn-undo')?.addEventListener('click', undoLast);
+
+/** Portée de la barre : numéro et forme de la slide active, exemple de saisie adapté. */
+function syncAddScope(idx, kind) {
+  const h = formHint(kind);
+  if ($('add-scope')) $('add-scope').textContent = `Slide ${String(idx + 1).padStart(2, '0')} · ${h.label}`;
+  if ($('edit-command')) $('edit-command').placeholder = `${h.example.charAt(0).toUpperCase()}${h.example.slice(1)}, ou une consigne`;
+}
+function focusAddField() {
+  const f = $('edit-command');
+  if (!f) return;
+  f.focus();
+  $('add-bar')?.scrollIntoView({ block: 'nearest' });
+  $('add-bar')?.classList.add('flash');
+  setTimeout(() => $('add-bar')?.classList.remove('flash'), 700);
+}
+function autoGrowCommand() {
+  const f = $('edit-command');
+  if (!f || f.tagName !== 'TEXTAREA') return;
+  f.style.height = 'auto';
+  f.style.height = `${Math.min(f.scrollHeight, 132)}px`;
+}
+const slideTextOf = s => [s?.title, s?.caption, s?.quote, s?.leftCol, s?.rightCol, s?.chartData, ...(s?.pillars || []), ...(s?.cycleSteps || [])].filter(Boolean).join(' ');
+const FIELD_NAMES = { title: 'titre', caption: 'conclusion', quote: 'citation', leftCol: 'chiffre 1', rightCol: 'chiffre 2', chartData: 'données', pillars: 'éléments', cycleSteps: 'étapes' };
+const fieldsLabel = patch => Object.keys(patch).map(k => FIELD_NAMES[k]).filter(Boolean).join(', ');
+
+/** Applique un résultat (champs de la slide + slides à insérer juste après) : trois directions, sauvegarde, rendu. */
+async function applySlideResult(idx, r) {
+  const s = state.slides[idx];
+  if (!s) return { changed: false, inserted: 0 };
+  const beforeText = slideTextOf(s);
+  const prevTitle = s.title;
+  const before = contentSnapshot(s);
+  for (const [k, v] of Object.entries(r.patch || {})) {
+    if (v === undefined) delete s[k];
+    else s[k] = v;
+  }
+  const patch = contentDiff(before, s);
+  // Contenu commun aux trois directions ; forme et visuel restent propres à chacune
+  if (Object.keys(patch).length) syncTextToDirections(idx, patch, prevTitle);
+  let inserted = 0;
+  const wanted = Array.isArray(r.newSlides) ? r.newSlides : [];
+  for (const ns of wanted) {
+    if (!structuralEditAll({ type: 'insert', at: idx + 1 + inserted, slide: { image: '', visualMetaphor: '', imagePrompt: '', ...ns } })) break;
+    inserted++;
+  }
+  const changed = Object.keys(patch).length > 0 || inserted > 0;
+  if (!changed) return { changed: false, inserted: 0 };
+  if (inserted) { bumpDeckVersion(); state.active = idx + 1; }
+  markUserMutated();
+  saveLocal(true);
+  if (inserted) await renderStudio(true);
+  else {
+    await renderStudio(false);
+    updateSingleThumb(idx);
+    scheduleDirectionCardsRefresh();
+  }
+  const refreshImage = !!s.image && !NON_IMAGE_KINDS.includes(s.kind) && Object.keys(patch).length > 0 && meaningShift(beforeText, slideTextOf(s)) >= 0.5;
+  return { changed, inserted, skipped: wanted.length - inserted, refreshImage, slide: s };
+}
+
+/** Résultat local ou Gemini → slide mise à jour et message court (ce qui a changé, annulation, image). */
+async function finishSlideText(idx, r, note = '') {
+  if (r.propose?.length) {
+    const n = r.propose.length;
+    editFeedback(`${note}${r.message}`, false, [{
+      label: n > 1 ? `Créer ${n} slides après la ${idx + 1}` : `Créer la slide ${idx + 2}`, icon: 'plus', primary: true,
+      onClick: async () => {
+        if (state.slides[idx] == null) return;
+        pushUndo(`nouvelle slide après la ${idx + 1}`);
+        const res = await applySlideResult(idx, { patch: {}, newSlides: r.propose });
+        if (!res.changed) { dropUndo(); editFeedback(deckLimitMessage(), true); return; }
+        // La fin d'un texte trop long reste dans le champ (jamais perdue en silence)
+        $('edit-command').value = r.rest || '';
+        autoGrowCommand();
+        editFeedback(`${res.inserted > 1 ? `${res.inserted} nouvelles slides créées` : `Nouvelle slide ${idx + 2} créée`} juste après avec votre texte.${r.rest ? ' La fin du texte, qui ne tenait pas, est restée dans le champ.' : ''}${res.skipped ? ` ${deckLimitMessage()}` : ''}`);
+      }
+    }]);
+    return false;
+  }
+  if (!r.ok) { editFeedback(`${note}${r.message || 'Rien à modifier.'}`, r.error !== false); return false; }
+  const res = await applySlideResult(idx, r);
+  if (!res.changed) { editFeedback(`${note}${r.message || 'Rien à modifier.'}`, false); return false; }
+  const nDirs = state.directions?.length || 1;
+  const acts = [];
+  if (res.refreshImage) {
+    acts.push({ label: 'Refaire l’image', icon: 'refresh-cw', onClick: async () => {
+      const i = state.slides.indexOf(res.slide);
+      if (i < 0) return;
+      state.active = i;
+      await renderStudio(false);
+      await regenerateSlideImage('');
+    } });
+  }
+  const tail = [nDirs > 1 ? `${nDirs} directions à jour` : '', res.skipped ? deckLimitMessage() : '', res.refreshImage ? 'Le sens a changé : l’image actuelle est gardée.' : ''].filter(Boolean).join(' · ');
+  editFeedback(`${note}${r.message}${tail ? ` ${tail}` : ''}`, false, acts);
+  return true;
+}
+
+const geminiForSlides = () => !!getGeminiKey() && !localAnalysisOnly();
+const deckSummaryForAi = () => state.slides.map((s, i) => ({ n: i + 1, kind: s.kind, title: String(s.title || '').replace(/\n/g, ' ').slice(0, 80) }));
+
+/** Gemini réécrit la slide (contenu ou consigne) ; réponse contrôlée, sinon null + motif. */
+async function geminiRewrite(idx, text, mode) {
+  const slide = state.slides[idx];
+  const deck = deckVersion;
+  slideTextAbort?.abort();
+  const ctl = new AbortController();
+  slideTextAbort = ctl;
+  try {
+    const raw = await rewriteSlideWithGemini(slide, text, { mode, deckTitles: deckSummaryForAi().map(x => x.title), signal: ctl.signal });
+    if (deckVersion !== deck || state.slides[idx] !== slide) return { stale: true };
+    const v = validateSlideRewrite(raw, slide, { userText: text, deckSlides: state.slides });
+    return v.patch ? { patch: v.patch } : { rejected: v.rejected };
+  } finally {
+    if (slideTextAbort === ctl) slideTextAbort = null;
+  }
+}
+
+async function runSlideContent(text, idx) {
+  const slide = state.slides[idx];
+  const local = integrateContent(slide, text);
+  let note = '';
+  // Gemini réécrit la slide quand elle a encore de la place (un débordement reste géré par les règles locales)
+  if (geminiForSlides() && !local.newSlides?.length && !local.propose) {
+    editFeedback('Gemini intègre votre texte à cette slide…');
+    try {
+      const g = await geminiRewrite(idx, text, 'content');
+      if (g.stale) { editFeedback('La slide a changé pendant la réécriture : rien n’a été appliqué.', true); return false; }
+      if (g.patch) return finishSlideText(idx, { ok: true, patch: g.patch, message: `Gemini a intégré votre texte (${fieldsLabel(g.patch)}).` });
+      note = `Proposition Gemini écartée (${g.rejected}) : règles locales appliquées. `;
+    } catch (e) {
+      if (e?.name === 'AbortError') return false;
+      note = `Gemini indisponible (${e?.message || 'erreur'}) : règles locales appliquées. `;
+    }
+  }
+  return finishSlideText(idx, local, note);
+}
+
+async function runSlideInstruction(text, idx) {
+  const slide = state.slides[idx];
+  const ctx = { slideCount: state.slides.length, active: idx };
+  // 1. Consignes simples sur cette slide (ajoute, remplace, enlève, raccourcis)
+  const local = applyLocalInstruction(slide, text, ctx);
+  if (local.handled) return finishSlideText(idx, local);
+  // 2. Moteur de retouche existant : la slide visée par défaut est celle-ci
+  let { actions, understood } = parseEditCommand(text, ctx);
+  if (!understood && geminiForSlides()) {
+    if (isDeckLevel(text)) {
+      editFeedback('Je demande à Gemini d’interpréter votre consigne…');
+      let res;
+      try {
+        res = await interpretEditWithGemini(text, deckSummaryForAi());
+      } catch (e) {
+        // Échec de l'appel (clé, quota, réseau) : on le dit, au lieu de « consigne non comprise »
+        editFeedback(`Gemini n’a pas pu interpréter la consigne : ${e?.message || 'erreur inconnue'}`, true);
+        return false;
+      }
+      actions = sanitizeActions(res?.actions, state.slides.length);
+      understood = actions.length > 0;
+    } else {
+      editFeedback('Gemini applique votre consigne à cette slide…');
+      try {
+        const g = await geminiRewrite(idx, text, 'instruction');
+        if (g.stale) { editFeedback('La slide a changé pendant la réécriture : rien n’a été appliqué.', true); return false; }
+        if (g.patch) return finishSlideText(idx, { ok: true, patch: g.patch, message: `Gemini a appliqué la consigne (${fieldsLabel(g.patch)}).` });
+        editFeedback(`Proposition Gemini écartée (${g.rejected}). Rien n’a été modifié.`, true);
+      } catch (e) {
+        if (e?.name !== 'AbortError') editFeedback(`Gemini n’a pas pu appliquer la consigne : ${e?.message || 'erreur inconnue'}`, true);
+      }
+      return false;
+    }
+  }
+  if (!understood) {
+    editFeedback('Consigne non comprise. Exemples : « raccourcis la conclusion », « remplace agent par assistant », « passe en radar », « ajoute une slide citation après la 2 ». Pour ajouter ce texte tel quel, mettez-le entre guillemets.', true);
+    return false;
+  }
+  const done = await applyEditActions(actions);
+  editFeedback(done.length ? `Fait : ${done.join(' · ')}.` : 'Rien à modifier.');
+  return done.length > 0;
 }
 
 async function applyEditActions(actions) {
@@ -2580,48 +2851,166 @@ async function applyEditActions(actions) {
 }
 
 async function runEditCommand() {
-  const text = $('edit-command').value.trim();
-  if (!text || !state.slides.length) return;
+  const field = $('edit-command');
+  const text = field.value.trim();
+  if (!text || !state.slides.length || slideTextBusy) return;
+  const idx = state.active;
+  const slide = state.slides[idx];
+  const kind = classifySlideText(text, { slideCount: state.slides.length, active: idx });
+  if (kind === 'ambiguous') {
+    editFeedback(`Texte trop court, consigne non comprise : écrivez ${formHint(slide?.kind).example} ou une consigne (« raccourcis la conclusion », « passe en radar »).`, true);
+    return;
+  }
   const btn = $('btn-apply-edit');
   btn.disabled = true;
+  slideTextBusy = true;
+  pushUndo(kind === 'instruction' ? `« ${text.length > 40 ? `${text.slice(0, 38)}…` : text} »` : `ajout sur la slide ${idx + 1}`);
+  let changed = false;
   try {
-    let { actions, understood } = parseEditCommand(text, { slideCount: state.slides.length, active: state.active });
-    if (!understood && getGeminiKey()) {
-      editFeedback('Je demande à Gemini d’interpréter votre consigne…');
-      const summary = state.slides.map((s, i) => ({ n: i + 1, kind: s.kind, title: String(s.title || '').slice(0, 80) }));
-      let res;
-      try {
-        res = await interpretEditWithGemini(text, summary);
-      } catch (e) {
-        // Échec de l'appel (clé, quota, réseau) : on le dit, au lieu de « consigne non comprise »
-        editFeedback(`Gemini n’a pas pu interpréter la consigne : ${e?.message || 'erreur inconnue'}`, true);
-        return;
-      }
-      actions = sanitizeActions(res?.actions, state.slides.length);
-      understood = actions.length > 0;
-    }
-    if (!understood) {
-      editFeedback('Consigne non comprise. Exemples : « passe la slide 3 en radar », « titre de la slide 2 : … », « image plus chaleureuse », « ajoute une slide citation après la 2 », « direction 2 ».', true);
-      return;
-    }
-    const done = await applyEditActions(actions);
-    editFeedback(done.length ? `Fait : ${done.join(' · ')}.` : 'Rien à modifier.');
-    $('edit-command').value = '';
+    changed = kind === 'instruction' ? await runSlideInstruction(text, idx) : await runSlideContent(text, idx);
+    if (changed) { field.value = ''; autoGrowCommand(); }
   } catch (e) {
-    editFeedback(e.message || 'Retouche impossible.', true);
+    editFeedback(e?.message || 'Modification impossible.', true);
   } finally {
+    slideTextBusy = false;
+    if (!changed) dropUndo();
     btn.disabled = false;
+    updateUndoButton();
   }
 }
 $('btn-apply-edit')?.addEventListener('click', runEditCommand);
-$('edit-command')?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); runEditCommand(); } });
+// Entrée : appliquer · Maj+Entrée : retour à la ligne
+$('edit-command')?.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); runEditCommand(); }
+});
+$('edit-command')?.addEventListener('input', autoGrowCommand);
 
 $('btn-mic-edit')?.addEventListener('click', () => {
-  if (!isVoiceSupported()) { editFeedback('Dictée non disponible sur ce navigateur : écrivez votre consigne.', true); return; }
+  if (!isVoiceSupported()) { editFeedback('Dictée non disponible sur ce navigateur : écrivez votre texte ou votre consigne.', true); return; }
   if (editDictation.isActive()) { editDictation.stop(); return; }
   stopAllVoice('edit');
   editDictation.start('');
 });
+
+/* ---------- Nouveau projet : remise à zéro complète ---------- */
+function hasProjectContent() {
+  return state.slides.length > 0 || !!String($('idea-input')?.value || state.idea || '').trim() || !!state.brandPalette || !!state.diagnostic;
+}
+function updateNewProjectButtons() {
+  $('btn-new-project-home')?.classList.toggle('hidden', !hasProjectContent());
+}
+function openResetDialog() {
+  const st = $('reset-status');
+  st.classList.add('hidden');
+  st.textContent = '';
+  $('btn-reset-save').disabled = !state.slides.length;
+  $('btn-reset-save').title = state.slides.length ? '' : 'Aucune slide à enregistrer';
+  $('reset-dialog').returnValue = '';
+  $('reset-dialog').showModal();
+  $('btn-reset-cancel').focus();
+}
+$('btn-new-project')?.addEventListener('click', openResetDialog);
+$('btn-new-project-home')?.addEventListener('click', openResetDialog);
+$('btn-reset-save')?.addEventListener('click', async () => {
+  const st = $('reset-status');
+  st.classList.remove('hidden');
+  st.textContent = 'Préparation du fichier .json…';
+  try {
+    const project = buildProjectFile();
+    const fit = await fitProjectFile(project, { compress: compressImageDataUrl });
+    if (!fit.ok) { st.textContent = fit.error; $('btn-reset-save').disabled = false; return; }
+    exportJson(fit.json, project.theme);
+    st.textContent = 'Projet enregistré (.json, dans vos téléchargements). Vous pouvez maintenant tout effacer.';
+  } catch (e) {
+    st.textContent = `Enregistrement impossible : ${e?.message || e}`;
+    $('btn-reset-save').disabled = false;
+  }
+});
+$('btn-reset-confirm')?.addEventListener('click', async () => {
+  $('btn-reset-confirm').disabled = true;
+  try { await resetProject(); } finally { $('btn-reset-confirm').disabled = false; }
+  $('reset-dialog').close('reset');
+});
+
+let toastTimer = 0;
+function showToast(msg) {
+  const t = $('app-toast');
+  if (!t) return;
+  t.textContent = msg;
+  t.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.add('hidden'), 5000);
+}
+
+/** Efface tout le projet ; garde les clés API, l'interface claire ou sombre, la paire de polices et les réglages. */
+async function resetProject() {
+  resetting = true;
+  try {
+    stopAllVoice();
+    // Requêtes en cours : génération d'images, préchargement des directions, analyse, réécriture, export
+    state.stopRequested = true;
+    genAbort?.abort();
+    slideTextAbort?.abort();
+    analysisAbort?.abort();
+    analysisSeq++;
+    bumpDeckVersion();
+    armAutoImages(false);
+    await stopBackgroundImages();
+    if (fgRunning) { try { await fgRunning; } catch { /* arrêt */ } }
+    clearTimeout(saveTimer);
+    // Aperçus d'animation et dialogues ouverts
+    revokeAnimPreview();
+    ['post-dialog', 'anim-dialog'].forEach(id => { if ($(id)?.open) $(id).close(); });
+    // État du projet : valeurs d'un projet vierge, préférences conservées
+    const keep = { fontPair: state.fontPair, voiceReadout: state.voiceReadout };
+    for (const k of Object.keys(state)) if (!(k in INITIAL_STATE)) delete state[k];
+    Object.assign(state, JSON.parse(JSON.stringify(INITIAL_STATE)), keep, { slides: [], directions: [], diagnostic: null, step: 1 });
+    undoHistory.clear();
+    updateUndoButton();
+    slideTextBusy = false;
+    // Stockage : projet (localStorage), images (IndexedDB), fichiers importés (IndexedDB)
+    await clearProjectState();
+    await resetImports();
+    // Caches de rendu
+    clearImgCache();
+    clearDiagramCache();
+    genPlanCache.clear();
+    fontFallbackShown.clear();
+    autoGenDeck = '';
+    // Interface : écran Brief vierge
+    $('idea-input').value = '';
+    $('idea-input').style.height = '';
+    $('author-input').value = '';
+    ['edit-command', 'post-text', 'humor-setup', 'humor-twist', 'humor-punch', 'refine-input', 'ov-query', 'img-refine-input'].forEach(id => { if ($(id)) $(id).value = ''; });
+    autoGrowCommand();
+    $('thumbs').innerHTML = '';
+    $('sb-list').innerHTML = '';
+    if ($('direction-cards')) $('direction-cards').innerHTML = '';
+    const cv = $('slide-canvas');
+    cv.getContext('2d')?.clearRect(0, 0, cv.width, cv.height);
+    hideEditFeedback();
+    hidePhotoPicker();
+    ['stage2-status', 'stage3-status', 'coach-status'].forEach(id => $(id)?.classList.add('hidden'));
+    $('btn-brand-clear')?.classList.add('hidden');
+    setSaveIndicator('');
+    coachTranscript = '';
+    if ($('coach-transcript')) $('coach-transcript').textContent = '';
+    syncControlsFromState();
+    renderDaBox();
+    updateTabAvailability();
+    state.stopRequested = false;
+    state.generating = false;
+    busyChanged();
+    goStep(1);
+    updateNewProjectButtons();
+    const msg = 'Nouveau projet : tout a été effacé. Vos clés et préférences sont conservées.';
+    setStatus('stage1-status', msg, 'ok');
+    showToast(msg);
+    $('idea-input').focus({ preventScroll: true });
+  } finally {
+    resetting = false;
+  }
+}
 
 // ---- Animation et GIF (F7, F8)
 let animMode = 'slide';

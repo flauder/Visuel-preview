@@ -857,3 +857,35 @@ html[data-ui="dark"] .src-check input{accent-color:var(--accent)}
 .src-warn{display:block;color:var(--warn);font-size:11.5px;margin:4px 0 0;line-height:1.4}
 .sources-note.sources-ai{display:block;margin-top:4px}
 .src-check.local-only,.src-check.bg-ai{display:flex;align-items:flex-start;gap:6px;margin:6px 0 0;font-size:11.5px;color:var(--soft);line-height:1.4}
+
+/* ---------- Ajouter sur cette slide (barre unique sous la slide) ---------- */
+.add-head{display:flex;align-items:center;gap:10px;padding:8px 8px 0 14px}
+.add-label{font-size:10.5px;font-weight:500;letter-spacing:.24em;text-transform:uppercase;color:var(--accent);margin:0}
+.add-scope{font-size:11.5px;color:var(--soft);padding:2px 8px;border:1px solid var(--line);background:var(--panel);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46%}
+.add-undo{margin-left:auto;height:28px;padding:0 10px}
+.add-undo:not(:disabled){border-color:var(--line-2);color:var(--ink)}
+.add-undo:not(:disabled):hover{border-color:var(--ink)}
+.add-undo:disabled{opacity:.38}
+.command-row textarea.txt{flex:1;border:0;background:transparent;min-height:40px;max-height:132px;font-size:14.5px;line-height:1.45;padding:9px 6px;resize:none;overflow-y:auto}
+.command-row textarea.txt:focus{background:transparent}
+.add-bar .command-row{align-items:flex-end;padding-top:2px}
+.add-bar .command-row .btn{margin-bottom:3px}
+.add-feedback{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;color:var(--ink)}
+.add-feedback.err-text{color:var(--err)}
+.add-feedback .fb-text{flex:1 1 260px;min-width:0}
+.add-feedback .fb-acts{display:flex;gap:6px;flex-wrap:wrap}
+.add-feedback .fb-acts .btn{height:28px;padding:0 10px;font-size:12px}
+.add-bar.flash{border-color:var(--accent);box-shadow:0 0 0 4px var(--accent-soft)}
+/* Miniature : raccourci « ajouter sur cette slide » au survol */
+.thumb .thumb-add{position:absolute;top:6px;right:6px;left:auto;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;background:var(--panel);color:var(--ink);border:1px solid var(--line-2);opacity:0;transform:translateY(-2px);transition:opacity .18s var(--ease),transform .18s var(--ease);font-size:0;letter-spacing:0;z-index:2}
+.thumb .thumb-add::before{width:14px;height:14px}
+.thumb:hover .thumb-add,.thumb:focus-visible .thumb-add{opacity:1;transform:none}
+.thumb .thumb-add:hover{background:var(--cta);border-color:var(--cta);color:var(--cta-ink)}
+/* Nouveau projet */
+.reset-keep{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-left:2px solid var(--ok);background:var(--raised);color:var(--ink)!important}
+.reset-keep [data-icon]::before{margin-top:2px;color:var(--ok)}
+#reset-dialog .row-end{flex-wrap:wrap}
+[data-icon="undo-2"]{--ico:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2024%2024%27%20fill%3D%27none%27%20stroke%3D%27black%27%20stroke-width%3D%271.6%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Cpath%20d%3D%27M9%2014%204%209l5-5%27%2F%3E%3Cpath%20d%3D%27M4%209h10.5a5.5%205.5%200%200%201%205.5%205.5a5.5%205.5%200%200%201-5.5%205.5H11%27%2F%3E%3C%2Fsvg%3E")}
+[data-icon="file-plus"]{--ico:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2024%2024%27%20fill%3D%27none%27%20stroke%3D%27black%27%20stroke-width%3D%271.6%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Cpath%20d%3D%27M15%202H6a2%202%200%200%200-2%202v16a2%202%200%200%200%202%202h12a2%202%200%200%200%202-2V7Z%27%2F%3E%3Cpath%20d%3D%27M14%202v4a2%202%200%200%200%202%202h4%27%2F%3E%3Cpath%20d%3D%27M9%2015h6%27%2F%3E%3Cpath%20d%3D%27M12%2018v-6%27%2F%3E%3C%2Fsvg%3E")}
+.app-toast{position:fixed;left:0;right:0;margin:0 auto;width:fit-content;top:76px;z-index:60;max-width:min(560px,90vw);padding:11px 16px;background:var(--ink);color:var(--bg);font-size:12.5px;line-height:1.5;box-shadow:var(--pop-shadow);animation:fade-up .35s var(--ease) both}
+html[data-ui="dark"] .app-toast{background:var(--raised);color:var(--ink);border-left:2px solid var(--accent)}
