@@ -1440,10 +1440,17 @@ function parseChartData(slide, _isFallback = false) {
     const nums = valPart.split('|').map(parseChartNumber).filter(n => !Number.isNaN(n));
     if (!label || !nums.length) return null;
     return { label, v1: Math.max(0, nums[0]), v2: nums.length > 1 ? Math.max(0, nums[1]) : null };
-  }).filter(Boolean).slice(0, 8);
+  }).filter(Boolean).slice(0, 12);
   if (rows.length >= 2) return rows;
   if (_isFallback) return [{ label: 'Axe 1', v1: 80, v2: null }, { label: 'Axe 2', v1: 60, v2: null }];
   return parseChartData({ kind: slide.kind, chartData: getDefaultChartData(slide.kind) }, true);
+}
+
+/** Valeur affichée : format français et unité quand la slide vient de données importées (chartUnit). */
+function fmtChartValue(slide, v) {
+  if (typeof slide?.chartUnit !== 'string') return String(v);
+  const s = Number(v).toLocaleString('fr-FR', { maximumFractionDigits: 2 }).replace(/\u202F/g, '\u00A0');
+  return slide.chartUnit ? `${s}\u00A0${slide.chartUnit}` : s;
 }
 
 function isDefaultChartSlide(slide) {
@@ -1685,7 +1692,7 @@ function drawBarChart(ctx, x, y, w, h, slide, T, r) {
     ctx.fillStyle = d.v1 === topVal && d.v1 > 0 ? T.accent : T.ink;
     ctx.font = '800 25px Inter, sans-serif';
     const valX = bx + fillW + 14;
-    ctx.fillText(String(d.v1), valX, ry + bh * 0.74, Math.max(48, cx + cw - valX - 16));
+    ctx.fillText(fmtChartValue(slide, d.v1), valX, ry + bh * 0.74, Math.max(48, cx + cw - valX - 16));
   });
   ctx.restore();
 }
@@ -1693,7 +1700,13 @@ function drawBarChart(ctx, x, y, w, h, slide, T, r) {
 function drawLineChart(ctx, x, y, w, h, slide, T, r) {
   const exec = !!T.isExec;
   const { cx, cy, cw, ch } = drawChartCard(ctx, x, y, w, h, T, exec ? 0 : r, isDefaultChartSlide(slide));
-  const items = parseChartData(slide).slice(0, 7);
+  const items = parseChartData(slide).slice(0, 12);
+  // Série longue (12 mois) : étiquettes de valeur seulement aux points remarquables, libellés plus petits
+  const dense = items.length > 7;
+  const vals = items.map(d => d.v1);
+  const iMax = vals.indexOf(Math.max(...vals));
+  const iMin = vals.indexOf(Math.min(...vals));
+  const showValue = i => !dense || i === 0 || i === items.length - 1 || i === iMax || i === iMin;
   const maxVal = Math.max(1, ...items.map(d => d.v1)) * 1.15;
   const padL = 56, padR = 56, padT = 64, padB = 72;
   const gw = cw - padL - padR, gh = ch - padT - padB;
@@ -1740,7 +1753,7 @@ function drawLineChart(ctx, x, y, w, h, slide, T, r) {
   ctx.stroke();
 
   // Nodes & labels
-  pts.forEach(({ px, py, d }) => {
+  pts.forEach(({ px, py, d }, i) => {
     if (exec) {
       ctx.fillStyle = T.bg;
       ctx.fillRect(px - 4, py - 4, 8, 8);
@@ -1756,13 +1769,17 @@ function drawLineChart(ctx, x, y, w, h, slide, T, r) {
     }
 
     ctx.textAlign = 'center';
-    ctx.fillStyle = T.accent;
-    ctx.font = '800 22px Inter, sans-serif';
-    ctx.fillText(String(d.v1), px, py - 18);
+    if (showValue(i)) {
+      ctx.fillStyle = T.accent;
+      ctx.font = `800 ${dense ? 20 : 22}px Inter, sans-serif`;
+      // Point bas d'une série longue : valeur sous le point, pour ne pas couper la courbe
+      const below = dense && i === iMin && i !== 0 && i !== items.length - 1;
+      ctx.fillText(fmtChartValue(slide, d.v1), px, below ? py + 34 : py - 18);
+    }
 
     ctx.fillStyle = T.ink;
-    ctx.font = '700 20px Inter, sans-serif';
-    ctx.fillText(d.label, px, gy + gh + 36, gw / items.length + 14);
+    ctx.font = `700 ${dense ? 16 : 20}px Inter, sans-serif`;
+    ctx.fillText(d.label, px, gy + gh + 36, gw / items.length + (dense ? 4 : 14));
   });
   ctx.restore();
 }
@@ -1828,7 +1845,7 @@ function drawDonutChart(ctx, x, y, w, h, slide, T, r) {
     ctx.fillText(d.label, lx + 28, ly + 2, legendW - 28);
     ctx.fillStyle = T.muted;
     ctx.font = `700 ${compact ? 17 : 20}px Inter, sans-serif`;
-    ctx.fillText(`${pct} % (${d.v1})`, lx + 28, ly + (compact ? 24 : 28), legendW - 28);
+    ctx.fillText(slide.chartUnit === '%' ? `${pct} %` : `${pct} % (${fmtChartValue(slide, d.v1)})`, lx + 28, ly + (compact ? 24 : 28), legendW - 28);
   });
   ctx.restore();
 }

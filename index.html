@@ -74,6 +74,20 @@
           </div>
         </div>
 
+        <section class="sources" id="sources" aria-labelledby="sources-title">
+          <div class="dropzone" id="dropzone">
+            <span class="drop-ico" data-icon="file-up" aria-hidden="true"></span>
+            <div class="drop-text">
+              <strong id="sources-title">Partir de vos documents</strong>
+              <span>Glissez ici des photos, un PDF, un fichier Excel ou CSV</span>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-add-files" data-icon="plus">Ajouter des fichiers</button>
+            <input type="file" id="file-sources" class="hidden" multiple>
+          </div>
+          <p class="sources-note"><span class="note-ico" data-icon="shield-check" aria-hidden="true"></span>Traitement local, aucun envoi · JPEG, PNG, WebP, PDF, XLSX, CSV</p>
+          <ul class="src-list hidden" id="src-list" aria-live="polite"></ul>
+        </section>
+
         <div class="examples" id="brief-examples">
           <span class="examples-label">Essayer</span>
           <button type="button" class="example-chip" data-example="Expliquer à des dirigeants de PME comment un agent IA fait gagner 30 minutes par jour sur les e-mails, tout en gardant la validation humaine.">Agent IA et e-mails</button>
@@ -365,6 +379,14 @@
                 <button type="button" class="btn btn-ghost btn-sm" id="btn-free-4" data-icon="layout-grid">Photos auto</button>
                 <button type="button" class="btn btn-ghost btn-sm" id="btn-regen-one" data-icon="sparkles">Image sur mesure</button>
                 <button type="button" class="btn btn-ghost btn-sm" id="btn-upload-one" data-icon="upload">Importer</button>
+              </div>
+              <div class="gallery-wrap hidden" id="gallery-wrap">
+                <div class="gallery-head">
+                  <p class="field-label">Vos images</p>
+                  <button type="button" class="btn btn-quiet btn-sm" id="btn-place-photos" data-icon="images">Répartir mes photos</button>
+                </div>
+                <div class="gallery" id="gallery"></div>
+                <p class="sec-note gallery-note">Un clic place l’image sur la slide active. Extraites sur votre ordinateur, sans IA.</p>
               </div>
               <div>
                 <label class="field-label" for="img-refine-input">Retoucher l’image par une consigne</label>

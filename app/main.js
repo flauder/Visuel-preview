@@ -8,7 +8,8 @@ import { analyzePitch } from './coach.js';
 import { exportPdf, exportPptx, exportPng, exportJson } from './exports.js';
 import { saveProjectState, loadProjectState, compressImageDataUrl } from './storage.js';
 import { normalizeSlide, normalizeDiagnostic, normalizeDeckPayload, safeJsonParse, MAX_IMPORTED_SLIDES } from './engine/normalize.js';
-import { preloadLexicon, hashSlideText } from './engine/semantic.js';
+import { preloadLexicon, hashSlideText, getLexicon } from './engine/semantic.js';
+import { initImports, prepareAnalysis, withDataSlides, placePhotos, renderGallery, renderSourceList } from './importui.js';
 import { analyzeDeck } from './engine/narrative.js';
 import { preloadMetaphors, generateConceptsForDeck, buildThreeDirections } from './engine/creative.js';
 import { getUniverse, familyToKind, computeSlideLayout, resolvePalette } from './engine/layout.js';
@@ -699,6 +700,7 @@ async function renderStudio(rebuildThumbs = false) {
     syncThumbSelection();
     syncDirectionCardsState();
   }
+  renderGallery();
 }
 
 function setProjectSwitchLocked(locked) {
@@ -1173,15 +1175,17 @@ $('btn-analyze').addEventListener('click', async () => {
   if (state.generating) return;
   stopAllVoice();
   const idea = $('idea-input').value.trim();
-  if (!idea) { setStatus('stage1-status', 'Dictez ou écrivez d’abord votre sujet.', 'err'); $('idea-input').focus(); return; }
+  if (!idea) { setStatus('stage1-status', 'Dictez ou écrivez d’abord votre sujet, ou ajoutez un fichier.', 'err'); $('idea-input').focus(); return; }
   if (!confirmOverwriteIfImages('générer un nouveau plan')) return;
   state.idea = idea;
+  // Blocs « Données importées » : retirés du texte analysé, remplacés par de vraies slides de données
+  const prep = prepareAnalysis(idea);
   state.author = $('author-input').value.trim();
   $('btn-analyze').disabled = true;
   setStatus('stage1-status', getGeminiKey() ? 'Votre Directeur Artistique analyse votre idée…' : 'Analyse sémantique & 3 directions en cours…');
   try {
     const daArgs = {
-      idea,
+      idea: prep.text,
       audience: effectiveAudience(),
       objective: state.objective,
       tone: state.tone,
@@ -1233,9 +1237,15 @@ $('btn-analyze').addEventListener('click', async () => {
     const dirs = Array.isArray(res.directions) && res.directions.length
       ? res.directions.map(d => ({ ...d, slides: (d.slides || []).map(sl => normalizeSlide({ ...sl, image: '' })) }))
       : [];
+    dirs.forEach(d => { d.slides = withDataSlides(d.slides, prep.dataSlides, normalizeSlide, d.id || ''); });
     state.directions = dirs;
     state.activeDirection = 0;
-    state.slides = dirs[0]?.slides || res.slides.map(s => normalizeSlide({ ...s, image: '' }));
+    state.slides = dirs[0]?.slides || withDataSlides(res.slides.map(s => normalizeSlide({ ...s, image: '' })), prep.dataSlides, normalizeSlide);
+    // Photos importées : placées sur les slides photo de la direction active (sens, cadre, netteté), sans IA
+    const placed = placePhotos(state.slides, { format: state.format });
+    const importNote = [prep.dataSlides.length ? `${prep.dataSlides.length} slide${prep.dataSlides.length > 1 ? 's' : ''} de données` : '', placed ? `${placed} photo${placed > 1 ? 's' : ''} placée${placed > 1 ? 's' : ''}` : ''].filter(Boolean).join(' et ');
+    if (importNote) fallbackNote = [fallbackNote, `Vos fichiers : ${importNote}.`].filter(Boolean).join(' ');
+    renderSourceList();
     if (dirs[0]) {
       if (dirs[0].fontStyle) state.fontStyle = dirs[0].fontStyle;
       if (dirs[0].titleAlign) state.titleAlign = dirs[0].titleAlign;
@@ -1266,7 +1276,8 @@ $('btn-refine').addEventListener('click', async () => {
   $('btn-refine').disabled = true;
   setStatus('stage1-status', 'Votre DA ajuste le plan…');
   try {
-    const res = await analyzeWithDA({ idea: state.idea, audience: state.audience, format: state.format, pageCount: state.pageCount, imageStyle: state.imageStyle, refineNote: note, currentSlides: state.slides });
+    const prep = prepareAnalysis(state.idea);
+    const res = await analyzeWithDA({ idea: prep.text, audience: state.audience, format: state.format, pageCount: state.pageCount, imageStyle: state.imageStyle, refineNote: note, currentSlides: state.slides });
     bumpDeckVersion();
     clearImgCache();
     state.theme = res.theme || state.theme;
@@ -1274,9 +1285,12 @@ $('btn-refine').addEventListener('click', async () => {
     const dirs = Array.isArray(res.directions) && res.directions.length
       ? res.directions.map(d => ({ ...d, slides: (d.slides || []).map(sl => normalizeSlide({ ...sl, image: '' })) }))
       : [];
+    dirs.forEach(d => { d.slides = withDataSlides(d.slides, prep.dataSlides, normalizeSlide, d.id || ''); });
     state.directions = dirs;
     state.activeDirection = 0;
-    state.slides = dirs[0]?.slides || res.slides.map(s => normalizeSlide({ ...s, image: '' }));
+    state.slides = dirs[0]?.slides || withDataSlides(res.slides.map(s => normalizeSlide({ ...s, image: '' })), prep.dataSlides, normalizeSlide);
+    // Photos importées : placées sur les slides photo de la direction active (sens, cadre, netteté), sans IA
+    const placed = placePhotos(state.slides, { format: state.format });
     state.active = 0;
     $('da-refine-input').value = '';
     saveLocal(true);
@@ -1940,6 +1954,47 @@ loadProjectState().then(saved => {
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
+
+/* ---------- Fichiers importés (photos, PDF, Excel, CSV) : extraction locale, aucune IA ---------- */
+initImports({
+  getIdea: () => $('idea-input').value,
+  setIdea: text => {
+    const ta = $('idea-input');
+    ta.value = text; state.idea = text; saveLocal();
+    // Le brief issu d'un fichier est plus long : la zone s'agrandit (jusqu'à 460 px) pour la relecture
+    if (ta.scrollHeight > ta.clientHeight + 2) ta.style.height = `${Math.min(ta.scrollHeight + 6, 460)}px`;
+  },
+  hasDeck: () => state.slides.length > 0,
+  setStatus,
+  getLexicon,
+  slides: () => state.slides,
+  format: () => state.format,
+  activeSlide: () => state.slides[state.active],
+  activeIndex: () => state.active,
+  ensureImageKind: slide => ensureImageKindForSlide(slide),
+  insertSlidesNow: dataSlides => {
+    if (!dataSlides.length) return 0;
+    if (state.directions?.length) {
+      syncDirectionSlides();
+      state.directions.forEach(d => { d.slides = withDataSlides(d.slides || [], dataSlides, normalizeSlide, d.id || ''); });
+      state.slides = state.directions[state.activeDirection]?.slides || state.slides;
+    } else {
+      state.slides = withDataSlides(state.slides, dataSlides, normalizeSlide);
+    }
+    markUserMutated();
+    saveLocal(true);
+    updateTabAvailability();
+    if (state.step === 2) renderStoryboard();
+    if (state.step === 3) renderStudio(true);
+    return dataSlides.length;
+  },
+  afterImageChange: async indices => {
+    syncDirectionSlides();
+    if (indices.includes(state.active)) await renderStudio(false);
+    for (const i of indices) await updateSingleThumb(i);
+    saveLocal(true);
+  }
+}).catch(() => {});
 
 
 /* =================== V4 : post LinkedIn, retouche, animation, plaquette, marque =================== */

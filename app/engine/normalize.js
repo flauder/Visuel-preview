@@ -93,6 +93,8 @@ export function normalizeSlide(raw) {
   if (Array.isArray(s.cycleSteps) && s.cycleSteps.length) out.cycleSteps = s.cycleSteps.map(String);
   if (typeof s.sideFlip === 'boolean') out.sideFlip = s.sideFlip;
   if (typeof s.directionId === 'string' && s.directionId.trim()) out.directionId = s.directionId.trim();
+  // Unité d'affichage des graphiques issus d'un fichier importé (k€, %, …)
+  if (typeof s.chartUnit === 'string' && s.chartUnit.length <= 8) out.chartUnit = s.chartUnit;
 
   return out;
 }
