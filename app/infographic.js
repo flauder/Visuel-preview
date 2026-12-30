@@ -458,6 +458,8 @@ async function renderOnce(lib, built, boxW, boxH, density) {
     await withTimeoutStrict(loaded, RENDER_TIMEOUT_MS);
     const live = host.querySelector('svg');
     if (!live) throw new Error('aucun SVG produit');
+    // Position réelle de chaque texte (édition directe sur la slide) : mesurée sur la SVG rendue
+    const texts = collectTexts(live);
     const svg = await lib.exportToSVG(live, { removeBackground: true, embedResources: false });
     let vb = String(svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
     if (vb.length !== 4 || vb.some(v => !Number.isFinite(v)) || vb[2] <= 0 || vb[3] <= 0) throw new Error('viewBox invalide');
@@ -468,6 +470,9 @@ async function renderOnce(lib, built, boxW, boxH, density) {
       if (bb && bb.width > 40 && bb.height > 40) vb = [bb.x, bb.y, bb.width, bb.height];
     } catch { /* viewBox AntV conservée */ }
     await polishSvg(svg, built);
+    // Couleurs finales (libellés passés de l'accent à l'encre par polishSvg)
+    const spans = Array.from(svg.querySelectorAll('foreignObject')).map(fo => fo.querySelector('span'));
+    texts.forEach(t => { const sp = spans[t.order]; if (sp?.style?.color) t.color = sp.style.color; });
     // Marge de 8 unités : le soulignement abaissé et les jambages ne touchent jamais le bord.
     const fit = fitViewBox({ x: vb[0] - 8, y: vb[1] - 8, w: vb[2] + 16, h: vb[3] + 16 }, boxW, boxH);
     svg.setAttribute('viewBox', `${fit.x} ${fit.y} ${fit.w} ${fit.h}`);
@@ -489,11 +494,57 @@ async function renderOnce(lib, built, boxW, boxH, density) {
     img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml);
     await img.decode();
     img.dataset.antvTemplate = built.template;
+    img.__texts = texts;
+    img.__fit = fit;
     return img;
   } finally {
     try { ig.destroy(); } catch { /* rien */ }
     host.remove();
   }
+}
+
+/* Textes de la SVG rendue (libellés et descriptions des éléments) : boîte, lignes, police et couleur,
+ * en unités de la viewBox. Sert à poser la zone de saisie de l'édition directe exactement sur le texte. */
+function collectTexts(live) {
+  const out = [];
+  let rootCtm;
+  try { rootCtm = live.getScreenCTM(); } catch { return out; }
+  if (!rootCtm || !rootCtm.a) return out;
+  const inv = rootCtm.inverse();
+  const pt = (x, y) => new DOMPoint(x, y).matrixTransform(inv);
+  Array.from(live.querySelectorAll('foreignObject')).forEach((fo, order) => {
+    const span = fo.querySelector('span');
+    const text = span ? span.textContent.trim() : '';
+    if (!span || !text) return;
+    const cs = getComputedStyle(span);
+    const range = document.createRange();
+    range.selectNodeContents(span);
+    const rects = Array.from(range.getClientRects()).filter(r => r.width > 0.5 && r.height > 0.5);
+    if (!rects.length) return;
+    const rows = [];
+    for (const r of rects) {
+      const row = rows.find(l => Math.abs(l.top - r.top) < 2);
+      if (row) { row.left = Math.min(row.left, r.left); row.right = Math.max(row.right, r.right); row.bottom = Math.max(row.bottom, r.bottom); }
+      else rows.push({ top: r.top, bottom: r.bottom, left: r.left, right: r.right });
+    }
+    rows.sort((a, b) => a.top - b.top);
+    const lines = rows.map(l => {
+      const a = pt(l.left, l.top), b = pt(l.right, l.bottom);
+      return { top: a.y, bottom: b.y, left: a.x, right: b.x };
+    });
+    const fr = fo.getBoundingClientRect();
+    const a = pt(fr.left, fr.top), b = pt(fr.right, fr.bottom);
+    const foCtm = fo.getScreenCTM();
+    const k = foCtm && foCtm.a ? foCtm.a / rootCtm.a : 1;
+    const size = (parseFloat(cs.fontSize) || 16) * k;
+    out.push({
+      order, text, x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y, lines,
+      size, family: cs.fontFamily, weight: cs.fontWeight, fontStyle: cs.fontStyle,
+      color: span.style.color || cs.color, align: cs.textAlign,
+      lineHeight: (parseFloat(cs.lineHeight) || size * 1.2 / k) * k
+    });
+  });
+  return out;
 }
 
 function withTimeoutStrict(promise, ms) {

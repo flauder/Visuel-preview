@@ -34,10 +34,25 @@ export function contentSnapshot(slide = {}) {
   return out;
 }
 
-/** Applique une opération de structure à une liste de slides (mutation). */
+/** Copie d'une slide pour « Dupliquer » : contenu et direction artistique recopiés (objets clonés),
+ *  image partagée par référence (aucune copie de la donnée en mémoire), aucun chargement en cours. */
+export function duplicateSlide(s) {
+  const out = {};
+  for (const [k, v] of Object.entries(s || {})) {
+    if (k === 'loading') continue;
+    out[k] = copyVal(v);
+  }
+  return out;
+}
+
+/** Applique une opération de structure à une liste de slides (mutation).
+ *  op : { type: 'insert', at, slide } | { type: 'delete', index } | { type: 'move', from, to } | { type: 'duplicate', index } */
 export function applyStructuralOp(slides, op, makeSlide = s => s) {
   if (!Array.isArray(slides) || !op) return slides;
-  if (op.type === 'insert') {
+  if (op.type === 'duplicate') {
+    // Chaque direction duplique SA slide (sa forme, son image)
+    if (op.index >= 0 && op.index < slides.length) slides.splice(op.index + 1, 0, duplicateSlide(slides[op.index]));
+  } else if (op.type === 'insert') {
     const at = Math.max(0, Math.min(slides.length, op.at | 0));
     slides.splice(at, 0, makeSlide(op.slide));
   } else if (op.type === 'delete') {

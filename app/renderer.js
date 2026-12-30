@@ -5,12 +5,116 @@
 import { getDefaultChartData, chartDataStatus, kpiFieldPending } from './engine/chartdata.js';
 import { computeSlideLayout } from './engine/layout.js';
 import { isDuplicateCaption } from './engine/semantic.js';
-import { ANTV_KINDS, getDiagramImage } from './infographic.js';
+import { ANTV_KINDS, getDiagramImage, parseItems } from './infographic.js';
 import { pickIcons, drawIcon } from './engine/icons.js';
 import { planEntryFor } from './engine/genvisual.js';
 import { drawGenerativeVisual, accentOnDark } from './genart.js';
 import { findContentBox } from './engine/crop.js';
 import { ensureFontsLoaded, applyFontsToContext, resolveFonts, failedFontFamilies } from './fonts.js';
+import { buildHitRegions, displayedList } from './engine/hitregions.js';
+
+/* ---------- Zones de texte dessinées (édition directe sur la slide) ----------
+ * Pendant un rendu demandé avec meta.hitRegions, chaque ligne de texte d'un champ de la slide est enregistrée
+ * (police, couleur, alignement, position) ; meta.hideField masque le texte de ce champ (la saisie le remplace).
+ * Le dessin est synchrone : un seul enregistrement à la fois. */
+let hitRec = null;
+let hitField = null;
+let hitHide = null;
+let hitScale = 1;
+// Groupe de phrases du titre en cours de dessin (titre en deux phrases : la seconde sur sa propre ligne)
+let hitGroup = 0;
+const hitStore = new WeakMap();
+const hookedCtx = new WeakSet();
+/** Zones de texte du dernier rendu de ce canvas demandé avec meta.hitRegions (unités de la slide). */
+export function getHitRegions(canvas) { return hitStore.get(canvas) || []; }
+const tf = id => { hitField = hitRec ? id : null; };
+const tfEnd = () => { hitField = null; };
+function recordText(ctx, id, text, x, y, maxW) {
+  const m = ctx.getTransform();
+  const k = Math.hypot(m.a, m.b) / hitScale;
+  const mt = ctx.measureText(String(text));
+  let w = mt.width;
+  if (maxW > 0 && w > maxW) w = maxW;
+  hitRec.push({
+    id, text: String(text),
+    x: (m.a * x + m.c * y + m.e) / hitScale, y: (m.b * x + m.d * y + m.f) / hitScale, k,
+    w: w * k, maxW: maxW > 0 ? maxW * k : 0,
+    g: hitGroup, font: ctx.font, color: typeof ctx.fillStyle === 'string' ? ctx.fillStyle : '#888888',
+    align: ctx.textAlign, baseline: ctx.textBaseline, ls: parseFloat(ctx.letterSpacing) || 0,
+    asc: (mt.fontBoundingBoxAscent ?? mt.actualBoundingBoxAscent) * k, desc: (mt.fontBoundingBoxDescent ?? mt.actualBoundingBoxDescent) * k
+  });
+}
+function hookFillText(ctx) {
+  if (hookedCtx.has(ctx)) return;
+  hookedCtx.add(ctx);
+  const draw = ctx.fillText;
+  if (typeof draw !== 'function') return;
+  try {
+    Object.defineProperty(ctx, 'fillText', {
+      configurable: true, writable: true,
+      value: function fillText(text, x, y, maxW) {
+        if (hitRec && hitField) {
+          recordText(this, hitField, text, x, y, maxW);
+          if (hitHide === hitField) return undefined;
+        }
+        return arguments.length > 3 ? draw.call(this, text, x, y, maxW) : draw.call(this, text, x, y);
+      }
+    });
+  } catch { /* contexte non modifiable : pas d'édition directe */ }
+}
+/* Schéma AntV : textes de l'image (positions mesurées dans la SVG) rapportés à la zone du schéma. */
+function recordAntvTexts(ctx, slide, img, box, T) {
+  const texts = img.__texts;
+  const fit = img.__fit;
+  if (!hitRec || !Array.isArray(texts) || !fit || !(fit.w > 0)) return;
+  const field = slide.kind === 'cycle' ? 'cycleSteps' : 'pillars';
+  const parsed = displayedList(slide, field).map(raw => parseItems([raw])[0] || null);
+  const used = new Set();
+  const f = box.w / fit.w;
+  for (const t of texts) {
+    let id = null;
+    for (let i = 0; i < parsed.length && !id; i++) {
+      const it = parsed[i];
+      if (!it) continue;
+      if (!used.has(`${i}.0`) && it.label === t.text) id = `${i}.0`;
+      else if (!used.has(`${i}.1`) && it.desc && it.desc === t.text) id = `${i}.1`;
+    }
+    if (!id) continue;
+    used.add(id);
+    const size = t.size * f;
+    ctx.save();
+    ctx.font = `${t.fontStyle === 'italic' ? 'italic ' : ''}${t.weight} ${size}px ${t.family}`;
+    const mt = ctx.measureText('Hg');
+    ctx.restore();
+    const asc = mt.fontBoundingBoxAscent ?? size * 0.8;
+    const desc = mt.fontBoundingBoxDescent ?? size * 0.2;
+    const lines = t.lines.length ? t.lines : [{ top: t.y, bottom: t.y + t.h, left: t.x, right: t.x + t.w }];
+    const L = l => ({ top: box.y + (l.top - fit.y) * f, bottom: box.y + (l.bottom - fit.y) * f, left: box.x + (l.left - fit.x) * f, right: box.x + (l.right - fit.x) * f });
+    const ls = lines.map(L);
+    const content = ls[0].bottom - ls[0].top;
+    const fieldId = `${field}.${id}`;
+    const rx = box.x + (t.x - fit.x) * f;
+    const rec = {
+      id: fieldId, box: true,
+      x: Math.min(...ls.map(l => l.left)), y: ls[0].top, w: Math.max(...ls.map(l => l.right)) - Math.min(...ls.map(l => l.left)), h: ls[ls.length - 1].bottom - ls[0].top,
+      size, family: t.family, weight: t.weight, fontStyle: t.fontStyle, color: t.color, align: t.align,
+      lineHeight: ls.length > 1 ? (ls[ls.length - 1].top - ls[0].top) / (ls.length - 1) : Math.max(t.lineHeight * f, content),
+      asc, desc, firstBaseline: ls[0].top + (content - (asc + desc)) / 2 + asc,
+      lines: ls.map(() => ''),
+      lineBoxes: ls.map(l => ({ x: l.left, y: l.top, w: l.right - l.left, h: l.bottom - l.top }))
+    };
+    // Zone de saisie : largeur de la boîte de texte AntV (le retour à la ligne y est calculé)
+    rec.boxX = rx;
+    rec.boxW = t.w * f;
+    hitRec.push(rec);
+    if (hitHide === fieldId) {
+      ctx.save();
+      ctx.fillStyle = T.bg;
+      ctx.fillRect(rec.x - 4, rec.y - 4, rec.w + 8, rec.h + 8);
+      ctx.restore();
+    }
+  }
+}
 
 export const THEMES = {
   executif:  { label: 'Exécutif sobre',       bg: '#0b0b0a', surface: '#121210', soft: '#161614', ink: '#ece8e1', muted: '#b9b5ae', secondary: '#86827b', line: '#2b2a27', accent: '#b9a27a', accentAlt: '#a9b4c2', accentLight: '#b9a27a', darkBar: '#0b0b0a', darkText: '#ece8e1', pastels: ['#141412', '#141412', '#141412', '#141412'], pills: ['#1f1e1b', '#1f1e1b', '#1f1e1b', '#1f1e1b'], isExec: true },
@@ -421,15 +525,18 @@ function drawCycleDiagram(ctx, x, y, w, h, T, steps = null) {
   ctx.fillStyle = T.ink;
   ctx.font = `800 ${Math.round(r * 0.28)}px Inter, sans-serif`;
   if (labels.length === 4) {
-    ctx.fillText(labels[0], cx, cy - r - r * 0.72, w * 0.44);
-    ctx.fillText(labels[1], cx + r + r * 1.25, cy + 8, w * 0.3);
-    ctx.fillText(labels[2], cx, cy + r + r * 0.85, w * 0.44);
-    ctx.fillText(labels[3], cx - r - r * 1.25, cy + 8, w * 0.3);
+    tf('cycleSteps.0.0'); ctx.fillText(labels[0], cx, cy - r - r * 0.72, w * 0.44);
+    tf('cycleSteps.1.0'); ctx.fillText(labels[1], cx + r + r * 1.25, cy + 8, w * 0.3);
+    tf('cycleSteps.2.0'); ctx.fillText(labels[2], cx, cy + r + r * 0.85, w * 0.44);
+    tf('cycleSteps.3.0'); ctx.fillText(labels[3], cx - r - r * 1.25, cy + 8, w * 0.3);
+    tfEnd();
   } else {
     const arLbl = r * 2.05;
     labels.forEach((lbl, i) => {
       const ang = -Math.PI / 2 + (i * Math.PI * 2) / labels.length;
+      tf(`cycleSteps.${i}.0`);
       ctx.fillText(lbl, cx + Math.cos(ang) * arLbl, cy + Math.sin(ang) * arLbl + 8, w * 0.34);
+      tfEnd();
     });
   }
 
@@ -511,12 +618,15 @@ function drawTimeline(ctx, x, y, w, h, pillars, T) {
     }
     ctx.fillStyle = T.ink;
     ctx.font = '800 28px Inter, sans-serif';
+    tf(`pillars.${i}.0`);
     ctx.fillText(head || `Étape ${i + 1}`, cardX + 24, cy + 44, cardW - 48);
     if (desc) {
       ctx.fillStyle = T.muted;
       ctx.font = '500 22px Inter, sans-serif';
+      tf(`pillars.${i}.1`);
       wrapText(ctx, desc, cardW - 48, 2).forEach((l, k) => ctx.fillText(l, cardX + 24, cy + 80 + k * 28, cardW - 48));
     }
+    tfEnd();
   });
 }
 
@@ -541,12 +651,15 @@ function drawSplitCompare(ctx, x, y, w, h, slide, T) {
   ctx.fillText('AVANT', x + pad + 32, y + 66);
   ctx.fillStyle = T.ink;
   ctx.font = '800 42px Inter, sans-serif';
+  tf('leftCol.0');
   wrapText(ctx, lH || 'Sans méthode', cw - 64, 3).forEach((l, k) => ctx.fillText(l, x + pad + 32, y + 140 + k * 52, cw - 64));
   if (lS) {
     ctx.fillStyle = T.muted;
     ctx.font = '500 26px Inter, sans-serif';
+    tf('leftCol.1');
     wrapText(ctx, lS, cw - 64, 5).forEach((l, k) => ctx.fillText(l, x + pad + 32, y + 320 + k * 36, cw - 64));
   }
+  tfEnd();
 
   // Right card
   const rx = x + pad + cw + gap;
@@ -565,12 +678,15 @@ function drawSplitCompare(ctx, x, y, w, h, slide, T) {
   ctx.fillText('APRÈS', rx + 32, y + 66);
   ctx.fillStyle = exec ? T.ink : T.darkText;
   ctx.font = '800 42px Inter, sans-serif';
+  tf('rightCol.0');
   wrapText(ctx, rH || 'Avec méthode', cw - 64, 3).forEach((l, k) => ctx.fillText(l, rx + 32, y + 140 + k * 52, cw - 64));
   if (rS) {
     ctx.fillStyle = exec ? T.muted : '#CBD5E1';
     ctx.font = '500 26px Inter, sans-serif';
+    tf('rightCol.1');
     wrapText(ctx, rS, cw - 64, 5).forEach((l, k) => ctx.fillText(l, rx + 32, y + 320 + k * 36, cw - 64));
   }
+  tfEnd();
 }
 
 function drawQuoteStage(ctx, x, y, w, h, slide, T) {
@@ -597,7 +713,9 @@ function drawQuoteStage(ctx, x, y, w, h, slide, T) {
   const ty = y + Math.max(Math.round(h * 0.36), Math.round((h - blockH) / 2) + 30);
   ctx.fillStyle = ink;
   ctx.font = `400 ${ft.size}px ${serifFont}`;
+  tf(slide.quote ? 'quote' : (slide.caption ? 'caption' : 'title'));
   ft.lines.forEach((l, k) => ctx.fillText(l, ix + 60, ty + k * lh, iw - 120));
+  tfEnd();
   const ry = Math.min(y + h - 56, ty + (ft.lines.length - 1) * lh + 52);
   hRule(ctx, ix + 60, ry, 72, exec ? T.accent : T.accentLight, 1.5);
 }
@@ -693,7 +811,9 @@ function drawPillarsGrid(ctx, x, y, w, h, pillars, T, fontCfg = null) {
     }
     const labelLines = wrapText(ctx, it.label || '', labelMaxW, 2);
     const labelY = cy + Math.round((listMode ? 100 : 126) * k);
+    tf(`pillars.${i}.0`);
     labelLines.forEach((l, li) => ctx.fillText(l, cx, labelY + li * Math.round(size * 1.08), labelMaxW));
+    tfEnd();
     const labelBottom = labelY + (labelLines.length - 1) * Math.round(size * 1.08);
 
     if (it.desc) {
@@ -702,7 +822,9 @@ function drawPillarsGrid(ctx, x, y, w, h, pillars, T, fontCfg = null) {
       const descTop = labelBottom + Math.round(descSize * 1.75);
       const room = cy + ch - descTop + descLH * 0.4;
       const maxLines = Math.max(1, Math.min(listMode ? 2 : 3, Math.floor(room / descLH) + 1));
+      tf(`pillars.${i}.1`);
       wrapText(ctx, it.desc, descMaxW, maxLines).forEach((l, li) => ctx.fillText(l, cx, descTop + li * descLH, descMaxW));
+      tfEnd();
     }
   });
   ctx.textAlign = 'left';
@@ -774,7 +896,9 @@ function drawPillarRows(ctx, x, y, w, h, items, T, fontCfg = null) {
     ty += numSize + Math.round(size * 0.45) + Math.round(size * 0.78);
     ctx.fillStyle = T.ink;
     ctx.font = `${labelWeight} ${size}px ${labelFont}`;
+    tf(`pillars.${i}.0`);
     lines.forEach((l, li) => ctx.fillText(l, textX, ty + li * lh, textW));
+    tfEnd();
   });
   ctx.textAlign = 'left';
 }
@@ -799,7 +923,9 @@ function drawInfographicPage(ctx, slide, meta, W, H, M, T, fontCfg, cornerCfg) {
 
   ctx.fillStyle = T.ink;
   const ft = fitTitle(ctx, slide.title || '', W - M * 2, 2, isWide ? 48 : 58, 36, titleFont, uppercase);
+  tf('title');
   ft.lines.forEach((l, i) => ctx.fillText(l, M, (isWide ? 112 : 124) + i * (ft.size * 1.12)));
+  tfEnd();
 
   const validCols = Array.isArray(slide.columns) ? slide.columns.filter(c => c && typeof c === 'object') : [];
   const cols = (validCols.length >= 2 ? validCols : [
@@ -896,7 +1022,9 @@ function drawInfographicPage(ctx, slide, meta, W, H, M, T, fontCfg, cornerCfg) {
   ctx.fillText('L’essentiel à retenir', M + 24, by + 42);
   ctx.fillStyle = T.muted;
   ctx.font = '500 20px Inter, sans-serif';
+  tf('caption');
   wrapText(ctx, slide.caption || 'Comparez chaque option selon vos usages réels.', leftW - 48, 3).forEach((l, k) => ctx.fillText(l, M + 24, by + 78 + k * 28, leftW - 48));
+  tfEnd();
 
   if (exec) {
     ctx.strokeStyle = T.line || '#2b2a27';
@@ -909,7 +1037,9 @@ function drawInfographicPage(ctx, slide, meta, W, H, M, T, fontCfg, cornerCfg) {
     ctx.fillStyle = T.darkText;
   }
   ctx.font = '700 20px Inter, sans-serif';
+  tf('quote');
   wrapText(ctx, '« ' + (slide.quote || 'La bonne approche est celle qui sert votre réalité.') + ' »', W - M * 2 - leftW - 60, 4).forEach((l, k) => ctx.fillText(l, M + leftW + 40, by + 48 + k * 28, W - M * 2 - leftW - 60));
+  tfEnd();
 
   if (!isWide) {
     if (exec) {
@@ -1137,8 +1267,10 @@ function drawTitleGroups(ctx, title, x, y, lh, maxW, T, fontCfg, weight, accentS
   const accentOk = accentSecond && title.groups.length === 2 && title.groups[1].length <= 2;
   title.groups.forEach((lines, gi) => {
     ctx.fillStyle = gi > 0 && accentOk ? T.accent : T.ink;
+    hitGroup = gi;
     lines.forEach(l => { ctx.fillText(l, x, yy, maxW); yy += lh; });
   });
+  hitGroup = 0;
   return yy - lh;
 }
 
@@ -1219,11 +1351,15 @@ function drawTypoSlide(ctx, slide, layout, T, fontCfg, meta, W, H, M, usedDecors
       wrapText(ctx, role, colW - 24, 2).forEach((l, i) => ctx.fillText(l, M, blockTop + (isWide ? 148 : 158) + i * 24, colW - 24));
       setLetterSpacing(ctx, 0);
     }
+    tf('title');
     const lastY = drawTitleGroups(ctx, ft, tx, blockTop + Math.round(ft.size * 0.8), lh, maxW, T, fontCfg, weight);
+    tfEnd();
     if (capLines.length) {
       ctx.fillStyle = T.muted;
       ctx.font = `400 ${capSize}px Inter, sans-serif`;
+      tf('caption');
       capLines.forEach((l, i) => ctx.fillText(l, tx, lastY + 44 + Math.round(capSize * 0.8) + i * capLH, maxW));
+      tfEnd();
     }
     ctx.restore();
     return;
@@ -1235,7 +1371,9 @@ function drawTypoSlide(ctx, slide, layout, T, fontCfg, meta, W, H, M, usedDecors
     const lh = Math.round(ft.size * lhRatio);
     drawKicker(ctx, M, top + 8, num, role, T);
     const startY = top + 64 + Math.round(ft.size * 0.8);
+    tf('title');
     const titleBottom = drawTitleGroups(ctx, ft, M, startY, lh, maxW, T, fontCfg, weight) + Math.round(ft.size * 0.25);
+    tfEnd();
     const capW = isWide ? Math.round(maxW * 0.52) : Math.round(maxW * 0.78);
     ctx.font = `400 ${capSize}px Inter, sans-serif`;
     const capLinesM = hasCaption ? wrapText(ctx, slide.caption, capW, 4) : [];
@@ -1255,7 +1393,9 @@ function drawTypoSlide(ctx, slide, layout, T, fontCfg, meta, W, H, M, usedDecors
       }
       ctx.fillStyle = T.muted;
       ctx.font = `400 ${capSize}px Inter, sans-serif`;
+      tf('caption');
       capLines.forEach((l, i) => ctx.fillText(l, M, capTop + Math.round(capSize * 0.8) + i * capLH, capW));
+      tfEnd();
     }
     ctx.restore();
     return;
@@ -1298,11 +1438,15 @@ function drawTypoSlide(ctx, slide, layout, T, fontCfg, meta, W, H, M, usedDecors
   const ax = center ? W / 2 : padX;
   drawKicker(ctx, ax, blockTop + 18, num, role, T, center ? 'center' : 'left');
   ctx.textAlign = center ? 'center' : 'left';
+  tf('title');
   const lastY = drawTitleGroups(ctx, ft, ax, blockTop + kickerH + Math.round(ft.size * 0.8), lh, maxW, T, fontCfg, weight);
+  tfEnd();
   if (capLines.length) {
     ctx.fillStyle = T.muted;
     ctx.font = `400 ${capSize}px Inter, sans-serif`;
+    tf('caption');
     capLines.forEach((l, i) => ctx.fillText(l, ax, lastY + 40 + Math.round(capSize * 0.8) + i * capLH, capW));
+    tfEnd();
   }
   ctx.textAlign = 'left';
   ctx.restore();
@@ -1349,6 +1493,8 @@ function drawClosingSlide(ctx, slide, layout, T, fontCfg, meta, W, H, M, usedDec
   }
 
   const mainText = captionHasQuestion ? rawCaption : rawTitle;
+  const mainId = captionHasQuestion ? 'caption' : 'title';
+  const secId = captionHasQuestion ? 'title' : 'caption';
   const secondaryText = captionHasQuestion ? rawTitle : (isDuplicateCaption(rawTitle, rawCaption) ? '' : rawCaption);
   const mainStart = Math.round((isWide ? 92 : 108) * (mainText.length > 60 ? 0.8 : 1));
   const mainFit = fitTitle(ctx, mainText, maxW, isWide ? 3 : 5, mainStart, 34, fontCfg.titleFont, fontCfg.uppercase, weight);
@@ -1386,21 +1532,29 @@ function drawClosingSlide(ctx, slide, layout, T, fontCfg, meta, W, H, M, usedDec
     if (secFit.lines.length) {
       ctx.fillStyle = T.muted;
       ctx.font = `400 ${secFit.size}px Inter, sans-serif`;
+      tf(secId);
       secFit.lines.forEach((l, i) => ctx.fillText(l, anchorX, curY + Math.round(secFit.size * 0.8) + i * secFit.lineHeight, maxW));
+      tfEnd();
       curY += secH + 30;
     }
     ctx.fillStyle = T.accent;
     ctx.font = `${weight} ${mainFit.size}px ${fontCfg.titleFont}`;
+    tf(mainId);
     mainFit.lines.forEach((l, i) => ctx.fillText(l, anchorX, curY + Math.round(mainFit.size * 0.8) + i * mainLH, maxW));
+    tfEnd();
   } else {
     ctx.fillStyle = T.ink;
     ctx.font = `${weight} ${mainFit.size}px ${fontCfg.titleFont}`;
+    tf(mainId);
     mainFit.lines.forEach((l, i) => ctx.fillText(l, anchorX, curY + Math.round(mainFit.size * 0.8) + i * mainLH, maxW));
+    tfEnd();
     curY += mainH + 44;
     if (secFit.lines.length) {
       ctx.fillStyle = T.accent;
       ctx.font = `400 ${secFit.size}px Inter, sans-serif`;
+      tf(secId);
       secFit.lines.forEach((l, i) => ctx.fillText(l, anchorX, curY + Math.round(secFit.size * 0.8) + i * secFit.lineHeight, maxW));
+      tfEnd();
     }
   }
   ctx.textAlign = 'left';
@@ -1923,6 +2077,13 @@ function drawBgTexture(ctx, W, H, T, textureId) {
 }
 
 const canvasRenderTokens = new WeakMap();
+
+/** Remise à zéro d'un contexte 2D sans réallouer le tampon (Chrome 99+, Firefox 113+, Safari 17.4+).
+ *  Sans ctx.reset() : réaffectation de la largeur, qui efface et remet l'état à zéro (comportement d'origine). */
+function resetContext(ctx, w, h) {
+  if (typeof ctx?.reset === 'function') { ctx.reset(); return; }
+  if (ctx?.canvas) ctx.canvas.width = w;
+}
 const NON_IMAGE_RENDER_KINDS = new Set(['infographic', 'cycle', 'pillars', 'timeline', 'split', 'quote', 'radar', 'bar', 'line', 'donut', 'typo']);
 
 function drawHeaderBar(ctx, slide, meta, T, styleId, W, M, index, total, overPhoto = false) {
@@ -2061,11 +2222,15 @@ function drawImmersivePhotoSlide(ctx, slide, preloadedImg, layout, T0, fontCfg, 
 
   drawKicker(ctx, M, blockTop + 18, num, role, { ...T, secondary: 'rgba(236,232,225,0.72)' });
   const ink = { ...T, ink: '#ece8e1' };
+  tf('title');
   let y = drawTitleGroups(ctx, ft, M, blockTop + kickerH + Math.round(ft.size * 0.8), lh, maxW, ink, fontCfg, weight);
+  tfEnd();
   if (capLines.length) {
     ctx.fillStyle = 'rgba(236,232,225,0.78)';
     ctx.font = `400 ${capSize}px Inter, sans-serif`;
+    tf('caption');
     capLines.forEach((l, i) => ctx.fillText(l, M, y + 34 + Math.round(capSize * 0.8) + i * capLH, maxW));
+    tfEnd();
     y += 34 + capLines.length * capLH;
   }
   if (hasCols) {
@@ -2073,13 +2238,14 @@ function drawImmersivePhotoSlide(ctx, slide, preloadedImg, layout, T0, fontCfg, 
     const colW = Math.floor((maxW - 48) / 2);
     const figY = y + 46 + Math.round(figSize * 0.8);
     ctx.font = `${fontCfg.titleWeight || 400} ${serif ? figSize : Math.round(figSize * 0.82)}px ${fontCfg.titleFont}`;
-    if (lH) { ctx.fillStyle = '#ece8e1'; ctx.fillText(lH, M, figY, colW); }
-    if (rH) { ctx.fillStyle = T.accent; ctx.fillText(rH, M + colW + 48, figY, colW); }
+    if (lH) { ctx.fillStyle = '#ece8e1'; tf('leftCol.0'); ctx.fillText(lH, M, figY, colW); tfEnd(); }
+    if (rH) { ctx.fillStyle = T.accent; tf('rightCol.0'); ctx.fillText(rH, M + colW + 48, figY, colW); tfEnd(); }
     if (lH && rH) vRule(ctx, M + colW + 24, y + 40, figSize + (lS || rS ? 40 : 4), 'rgba(236,232,225,0.24)');
     ctx.font = '400 21px Inter, sans-serif';
     ctx.fillStyle = 'rgba(236,232,225,0.66)';
-    if (lS) ctx.fillText(lS, M, figY + 38, colW);
-    if (rS) ctx.fillText(rS, M + colW + 48, figY + 38, colW);
+    if (lS) { tf('leftCol.1'); ctx.fillText(lS, M, figY + 38, colW); }
+    if (rS) { tf('rightCol.1'); ctx.fillText(rS, M + colW + 48, figY + 38, colW); }
+    tfEnd();
   }
 
   if (isCover && total > 1) {
@@ -2177,6 +2343,7 @@ function drawSideBySideSlide(ctx, slide, preloadedImg, layout, T, fontCfg, corne
   ctx.fillStyle = T.ink;
   ctx.font = `${weight} ${ft.size}px ${fontCfg.titleFont}`;
   const titleStartY = top0 + 38 + ft.size;
+  tf('title');
   ft.lines.forEach((l, i) => ctx.fillText(l, tx, titleStartY + i * tLH, tw));
   let lastY = titleStartY + (ft.lines.length - 1) * tLH;
   if (leadFit) {
@@ -2186,12 +2353,15 @@ function drawSideBySideSlide(ctx, slide, preloadedImg, layout, T, fontCfg, corne
     leadFit.lines.forEach((l, i) => ctx.fillText(l, tx, ly + i * leadFit.lineHeight, tw));
     lastY = ly + (leadFit.lines.length - 1) * leadFit.lineHeight;
   }
+  tfEnd();
   let curY = lastY + ft.size * (layout.lineHeight - 1) + 34 + (body ? body.size : 0);
 
   if (body) {
     ctx.fillStyle = T.muted;
     ctx.font = `400 ${body.size}px Inter, sans-serif`;
+    tf('caption');
     body.lines.forEach((l, i) => ctx.fillText(l, tx, curY + i * body.lineHeight, tw));
+    tfEnd();
     curY += body.lines.length * body.lineHeight + 20;
   }
 
@@ -2201,24 +2371,24 @@ function drawSideBySideSlide(ctx, slide, preloadedImg, layout, T, fontCfg, corne
     if (lH) {
       ctx.fillStyle = T.ink;
       ctx.font = '700 26px Inter, sans-serif';
-      ctx.fillText(lH, tx, curY, tw);
+      tf('leftCol.0'); ctx.fillText(lH, tx, curY, tw); tfEnd();
       curY += 32;
       if (lS) {
         ctx.fillStyle = T.muted;
         ctx.font = '400 20px Inter, sans-serif';
-        ctx.fillText(lS, tx, curY, tw);
+        tf('leftCol.1'); ctx.fillText(lS, tx, curY, tw); tfEnd();
         curY += 34;
       }
     }
     if (rH) {
       ctx.fillStyle = T.accent;
       ctx.font = '700 26px Inter, sans-serif';
-      ctx.fillText(rH, tx, curY, tw);
+      tf('rightCol.0'); ctx.fillText(rH, tx, curY, tw); tfEnd();
       curY += 32;
       if (rS) {
         ctx.fillStyle = T.muted;
         ctx.font = '400 20px Inter, sans-serif';
-        ctx.fillText(rS, tx, curY, tw);
+        tf('rightCol.1'); ctx.fillText(rS, tx, curY, tw); tfEnd();
       }
     }
   }
@@ -2282,6 +2452,7 @@ function computeDiagramFrame(ctx, slide, isWide, layout, T, fontCfg, W, H, M) {
   const capText = isRedundantDiagramCaption(slide) ? '' : String(slide.caption || '').trim();
   const cols = [slide.leftCol, slide.rightCol].map(c => String(c || '').split('|').map(t => t.trim()).filter(Boolean).join(' ')).filter(Boolean);
   const subText = [capText, cols.join(' · ')].filter(Boolean).join('\n');
+  const capIsCaption = !!capText && !cols.length;
   const maxW = isWide ? layout.textBox.w : W - M * 2;
   const start = Math.round((isWide ? (serif ? 76 : 58) : (serif ? 96 : 72)) * (long ? 0.78 : 1));
   const title = fitTitleGroups(ctx, slide.title || '', maxW, isWide ? 4 : 3, start, isWide ? 34 : 40, fontCfg, weight);
@@ -2300,7 +2471,7 @@ function computeDiagramFrame(ctx, slide, isWide, layout, T, fontCfg, W, H, M) {
     const blockH = titleH + capH;
     const top = Math.round(Math.max(150, Math.min(b.y + (b.h - blockH) / 2, H - 90 - blockH)));
     return {
-      title, lh, capLines, capSize, capLH, weight,
+      title, lh, capLines, capSize, capLH, weight, capIsCaption,
       titleTop: top, capTop: top + titleH + capGap, ruleY: top - 34, x: M, maxW,
       box: { x: b.x, y: b.y, w: b.w, h: b.h }, footerY: null
     };
@@ -2311,7 +2482,7 @@ function computeDiagramFrame(ctx, slide, isWide, layout, T, fontCfg, W, H, M) {
   const boxTop = Math.round(titleTop + titleH + capH + (capLines.length ? 48 : 60));
   const boxBottom = footerY - 52;
   return {
-    title, lh, capLines, capSize, capLH, weight,
+    title, lh, capLines, capSize, capLH, weight, capIsCaption,
     titleTop, capTop, ruleY: null, x: M, maxW,
     box: { x: M, y: boxTop, w: W - M * 2, h: Math.max(320, boxBottom - boxTop) }, footerY
   };
@@ -2328,14 +2499,21 @@ function drawDiagramFrame(ctx, frame, T, fontCfg, W, M, index, total, titleAlign
   }
   ctx.font = `${frame.weight} ${title.size}px ${fontCfg.titleFont}`;
   let y = frame.titleTop + Math.round(title.size * 0.78);
+  tf('title');
   title.groups.forEach((lines, gi) => {
     ctx.fillStyle = gi === 0 ? T.ink : T.accent;
+    hitGroup = gi;
     lines.forEach(l => { ctx.fillText(l, tx, y, frame.maxW); y += lh; });
   });
+  hitGroup = 0;
+  tfEnd();
   if (frame.capLines.length) {
     ctx.fillStyle = T.muted;
     ctx.font = `400 ${frame.capSize}px Inter, sans-serif`;
+    // Légende seule (sans chiffres de colonnes mêlés) : éditable sur la slide
+    if (frame.capIsCaption) tf('caption');
     frame.capLines.forEach((l, i) => ctx.fillText(l, tx, frame.capTop + Math.round(frame.capSize * 0.78) + i * frame.capLH, frame.maxW));
+    tfEnd();
   }
   ctx.textAlign = 'left';
   if (frame.footerY !== null) {
@@ -2432,25 +2610,53 @@ export async function renderSlideToCanvas(canvas, slideIn, index, total, meta = 
     }
     if (canvasRenderTokens.get(canvas) !== myToken) return false;
   }
-  canvas.width = Math.round(W * scale);
-  canvas.height = Math.round(H * scale);
-  const ctx = canvas.getContext('2d');
+  // Le tampon n'est réalloué que si ses dimensions changent (format, échelle) : sinon le contexte est
+  // remis à zéro (état, transformation, pixels) sans réallocation ni nouvelle mise en page du cadre.
+  const rw = Math.round(W * scale);
+  const rh = Math.round(H * scale);
+  let ctx;
+  if (canvas.width !== rw || canvas.height !== rh) {
+    canvas.width = rw;
+    canvas.height = rh;
+    ctx = canvas.getContext('2d');
+  } else {
+    ctx = canvas.getContext('2d');
+    resetContext(ctx, rw, rh);
+  }
   if (scale !== 1) ctx.scale(scale, scale);
   // Rendu synchrone à partir d'ici : la paire et la taille des titres ne peuvent plus changer en cours
   applyFontsToContext(ctx, fontSettings);
   titleScaleCur = fontsR.titleScale;
   activeTreatment = photoTreatmentFor(meta, T);
   renderPos = { index, total };
+  // Zones de texte : enregistrées pour la slide affichée seulement (édition directe), jamais pour les miniatures ni les exports
+  hitScale = scale;
+  hitField = null;
+  if (meta.hitRegions && typeof ctx.getTransform === 'function') {
+    hookFillText(ctx);
+    hitRec = [];
+    hitHide = meta.hideField || null;
+  } else {
+    hitRec = null;
+    hitHide = null;
+  }
+  const done = () => {
+    if (hitRec) hitStore.set(canvas, buildHitRegions(hitRec));
+    hitRec = null;
+    hitField = null;
+    hitHide = null;
+    return true;
+  };
 
   if (slide.kind === 'infographic') {
     drawInfographicPage(ctx, slide, meta, W, H, M, T, fontCfg, cornerCfg);
-    return true;
+    return done();
   }
 
   // Photographie immersive : image pleine page + voile + texte en surimpression en bas (4:5 et 16:9)
   if (slide.kind === 'photo' || slide.kind === 'cover') {
     drawImmersivePhotoSlide(ctx, slide, preloadedImg, layout, T, fontCfg, styleId, meta, W, H, M, index, total);
-    return true;
+    return done();
   }
 
   ctx.fillStyle = T.bg;
@@ -2467,18 +2673,18 @@ export async function renderSlideToCanvas(canvas, slideIn, index, total, meta = 
 
   if (slide.kind === 'typo') {
     drawTypoSlide(ctx, slide, layout, T, fontCfg, meta, W, H, M, usedDecors);
-    return true;
+    return done();
   }
 
   if (slide.kind === 'closing') {
     drawClosingSlide(ctx, slide, layout, T, fontCfg, meta, W, H, M, usedDecors);
-    return true;
+    return done();
   }
 
   // Image et texte côte à côte : image 6 à 7 colonnes à gauche, texte à droite (4:5 et 16:9)
   if (slide.kind === 'photo-round') {
     drawSideBySideSlide(ctx, slide, preloadedImg, layout, T, fontCfg, cornerCfg, styleId, meta, W, H, M);
-    return true;
+    return done();
   }
 
   // Chiffre clé sans image : chiffres monumentaux (76 px à l'échelle 1280) au centre, libellés dessous, conclusion en italique serif
@@ -2492,7 +2698,9 @@ export async function renderSlideToCanvas(canvas, slideIn, index, total, meta = 
     ctx.font = `${weight} ${ft.size}px ${fontCfg.titleFont}`;
     ctx.textAlign = 'left';
     const titleY = isWide ? 168 : 172;
+    tf('title');
     ft.lines.forEach((l, i) => ctx.fillText(l, M, titleY + i * (ft.size * layout.lineHeight), W - M * 2));
+    tfEnd();
 
     // Cadre central épuré (filet 1 px en Exécutif sobre, zéro arrondi, zéro aplat champagne)
     const boxY = isWide ? 280 : 340;
@@ -2523,25 +2731,28 @@ export async function renderSlideToCanvas(canvas, slideIn, index, total, meta = 
       const colMaxW = boxW / 2 - 48;
       ctx.fillStyle = T.ink;
       ctx.font = `${weight} ${figSize}px ${serifFont}`;
-      ctx.fillText(lBig, M + boxW * 0.25, figY, colMaxW);
+      tf('leftCol.0'); ctx.fillText(lBig, M + boxW * 0.25, figY, colMaxW);
       ctx.fillStyle = T.accent;
-      ctx.fillText(rBig, M + boxW * 0.75, figY, colMaxW);
+      tf('rightCol.0'); ctx.fillText(rBig, M + boxW * 0.75, figY, colMaxW);
 
       ctx.fillStyle = T.muted;
       ctx.font = `500 ${isWide ? 24 : 26}px Inter, sans-serif`;
-      if (lSub) ctx.fillText(lSub, M + boxW * 0.25, figY + 52, colMaxW);
-      if (rSub) ctx.fillText(rSub, M + boxW * 0.75, figY + 52, colMaxW);
+      if (lSub) { tf('leftCol.1'); ctx.fillText(lSub, M + boxW * 0.25, figY + 52, colMaxW); }
+      if (rSub) { tf('rightCol.1'); ctx.fillText(rSub, M + boxW * 0.75, figY + 52, colMaxW); }
+      tfEnd();
     } else {
       const singleBig = lBig || rBig || (slide.analysis?.numbers?.[0] || '—');
       const singleSub = lSub || rSub || '';
+      const singleCol = !lBig && rBig ? 'rightCol' : 'leftCol';
       ctx.fillStyle = T.accent;
       ctx.font = `${weight} ${Math.round(figSize * 1.15)}px ${serifFont}`;
-      ctx.fillText(singleBig, W / 2, figY, boxW - 64);
+      tf(`${singleCol}.0`); ctx.fillText(singleBig, W / 2, figY, boxW - 64);
       if (singleSub) {
         ctx.fillStyle = T.muted;
         ctx.font = `500 ${isWide ? 26 : 28}px Inter, sans-serif`;
-        ctx.fillText(singleSub, W / 2, figY + 56, boxW - 64);
+        tf(`${!lSub && rSub ? 'rightCol' : singleCol}.1`); ctx.fillText(singleSub, W / 2, figY + 56, boxW - 64);
       }
+      tfEnd();
     }
     ctx.textAlign = 'left';
 
@@ -2553,9 +2764,11 @@ export async function renderSlideToCanvas(canvas, slideIn, index, total, meta = 
       ctx.beginPath(); ctx.moveTo(M, capTop - 24.5); ctx.lineTo(M + 56, capTop - 24.5); ctx.stroke();
       ctx.fillStyle = T.ink;
       ctx.font = `italic 400 ${isWide ? 32 : 36}px ${serifFont}`;
+      tf('caption');
       wrapText(ctx, slide.caption, boxW, 3).forEach((l, k) => ctx.fillText(l, M, capTop + 16 + k * (isWide ? 44 : 50), boxW));
+      tfEnd();
     }
-    return true;
+    return done();
   }
 
   if (diagFrame) {
@@ -2563,14 +2776,14 @@ export async function renderSlideToCanvas(canvas, slideIn, index, total, meta = 
     const b = diagFrame.box;
     const steps = slide.cycleSteps || slide.analysis?.cycleSteps || slide.pillars;
     const items = slide.pillars?.length ? slide.pillars : slide.analysis?.enumItems;
-    if (antvImg && drawAntvDiagram(ctx, antvImg, b)) { /* schéma AntV */ }
+    if (antvImg && drawAntvDiagram(ctx, antvImg, b)) recordAntvTexts(ctx, slide, antvImg, b, T);
     else if (slide.kind === 'cycle') drawCycleDiagram(ctx, b.x, b.y, b.w, b.h, T, steps);
     else if (slide.kind === 'pillars') {
       if (isWide) drawPillarsGrid(ctx, b.x + 8, b.y + 24, b.w - 16, b.h - 48, items, T, fontCfg);
       else drawPillarsGrid(ctx, b.x, b.y, b.w, b.h, items, T, fontCfg);
     } else drawTimeline(ctx, b.x, b.y, b.w, b.h, items, T);
     drawAttributionFooter(ctx, slide, T, W, H, M);
-    return true;
+    return done();
   }
 
   const isLongTitle = String(slide.title || '').trim().length > 60;
@@ -2591,7 +2804,7 @@ export async function renderSlideToCanvas(canvas, slideIn, index, total, meta = 
       ctx.fillStyle = T.accentLight;
       ctx.font = '600 24px Inter, sans-serif';
       ctx.fillText(meta.tagline || 'Présentation exécutive', M, H - 64, W - M * 2);
-      return true;
+      return done();
     }
 
     const leftW = layout.textBox.w;
@@ -2599,13 +2812,17 @@ export async function renderSlideToCanvas(canvas, slideIn, index, total, meta = 
     ctx.fillStyle = T.ink;
     const ft = fitTitle(ctx, slide.title || '', leftW, isLongTitle ? 4 : 3, layout.titleSize, 32, fontCfg.titleFont, fontCfg.uppercase, titleWeight);
     ctx.font = `${titleWeight} ${ft.size}px ${fontCfg.titleFont}`;
+    tf('title');
     ft.lines.forEach((l, i) => ctx.fillText(l, M, 188 + i * (ft.size * layout.lineHeight), leftW));
+    tfEnd();
     const titleBottom = 188 + ft.lines.length * (ft.size * layout.lineHeight);
 
     if (slide.caption) {
       ctx.fillStyle = T.muted;
       ctx.font = '400 26px Inter, sans-serif';
+      tf('caption');
       wrapText(ctx, slide.caption, leftW, 4).forEach((l, i) => ctx.fillText(l, M, Math.max(390, titleBottom + 32) + i * 38, leftW));
+      tfEnd();
     }
 
     if (slide.leftCol || slide.rightCol) {
@@ -2613,12 +2830,13 @@ export async function renderSlideToCanvas(canvas, slideIn, index, total, meta = 
       const [rb, rs] = (slide.rightCol || '').split('|').map(s => s.trim());
       ctx.fillStyle = T.accent;
       ctx.font = '800 44px Inter, sans-serif';
-      ctx.fillText(lb || '', M, 710, Math.floor(leftW * 0.48));
-      ctx.fillText(rb || '', M + Math.floor(leftW * 0.52), 710, Math.floor(leftW * 0.48));
+      if (lb) { tf('leftCol.0'); ctx.fillText(lb, M, 710, Math.floor(leftW * 0.48)); }
+      if (rb) { tf('rightCol.0'); ctx.fillText(rb, M + Math.floor(leftW * 0.52), 710, Math.floor(leftW * 0.48)); }
       ctx.fillStyle = T.ink;
       ctx.font = '600 22px Inter, sans-serif';
-      if (ls) ctx.fillText(ls, M, 748, Math.floor(leftW * 0.48));
-      if (rs) ctx.fillText(rs, M + Math.floor(leftW * 0.52), 748, Math.floor(leftW * 0.48));
+      if (ls) { tf('leftCol.1'); ctx.fillText(ls, M, 748, Math.floor(leftW * 0.48)); }
+      if (rs) { tf('rightCol.1'); ctx.fillText(rs, M + Math.floor(leftW * 0.52), 748, Math.floor(leftW * 0.48)); }
+      tfEnd();
     }
 
     const vx = layout.imageBox.x, vy = layout.imageBox.y, vw = layout.imageBox.w, vh = layout.imageBox.h;
@@ -2643,7 +2861,7 @@ export async function renderSlideToCanvas(canvas, slideIn, index, total, meta = 
       }
     }
     drawAttributionFooter(ctx, slide, T, W, H, M);
-    return true;
+    return done();
   }
 
   // 4:5 LinkedIn Carousel layout
@@ -2653,7 +2871,9 @@ export async function renderSlideToCanvas(canvas, slideIn, index, total, meta = 
   ctx.font = `${titleWeight45} ${ft.size}px ${fontCfg.titleFont}`;
   ctx.textAlign = titleAlign;
   const tx = titleAlign === 'center' ? W / 2 : M;
+  tf('title');
   ft.lines.forEach((l, i) => ctx.fillText(l, tx, 162 + i * (ft.size * layout.lineHeight), W - M * 2));
+  tfEnd();
   ctx.textAlign = 'left';
 
   const stageY = slide.kind === 'closing' ? 255 : (isLongTitle ? 372 : 338);
@@ -2703,7 +2923,7 @@ export async function renderSlideToCanvas(canvas, slideIn, index, total, meta = 
     ctx.fillText('Enregistrez', W - M, barY + 186);
     ctx.textAlign = 'left';
     drawAttributionFooter(ctx, slide, T, W, H, M);
-    return true;
+    return done();
   }
 
   const footY = stageY + stageH;
@@ -2715,17 +2935,20 @@ export async function renderSlideToCanvas(canvas, slideIn, index, total, meta = 
     ctx.textAlign = 'center';
     ctx.fillStyle = T.accent;
     ctx.font = '800 66px Inter, sans-serif';
-    ctx.fillText(lBig || '', W * 0.28, footY + 92, 420);
-    ctx.fillText(rBig || '', W * 0.72, footY + 92, 420);
+    tf('leftCol.0'); ctx.fillText(lBig || '', W * 0.28, footY + 92, 420);
+    tf('rightCol.0'); ctx.fillText(rBig || '', W * 0.72, footY + 92, 420);
     ctx.fillStyle = T.ink;
     ctx.font = '700 28px Inter, sans-serif';
-    ctx.fillText(lSub || '', W * 0.28, footY + 134, 420);
-    ctx.fillText(rSub || '', W * 0.72, footY + 134, 420);
+    tf('leftCol.1'); ctx.fillText(lSub || '', W * 0.28, footY + 134, 420);
+    tf('rightCol.1'); ctx.fillText(rSub || '', W * 0.72, footY + 134, 420);
+    tfEnd();
     ctx.textAlign = 'left';
     if (slide.caption) {
       ctx.fillStyle = T.muted;
       ctx.font = '400 32px Inter, sans-serif';
+      tf('caption');
       wrapText(ctx, slide.caption, W - M * 2, 2).forEach((l, k) => ctx.fillText(l, M, footY + 218 + k * 42, W - M * 2));
+      tfEnd();
     }
   } else if (slide.kind === 'cover') {
     if (hasCols) {
@@ -2759,25 +2982,30 @@ export async function renderSlideToCanvas(canvas, slideIn, index, total, meta = 
       const colW = (W - M * 2 - 32) / 2;
       ctx.fillStyle = T.ink;
       ctx.font = '800 34px Inter, sans-serif';
-      ctx.fillText(lH || '', M, nextY, colW);
-      ctx.fillText(rH || '', W / 2 + 16, nextY, colW);
+      if (lH) { tf('leftCol.0'); ctx.fillText(lH, M, nextY, colW); }
+      if (rH) { tf('rightCol.0'); ctx.fillText(rH, W / 2 + 16, nextY, colW); }
       ctx.fillStyle = T.muted;
       ctx.font = '500 26px Inter, sans-serif';
-      if (lS) ctx.fillText(lS, M, nextY + 38, colW);
-      if (rS) ctx.fillText(rS, W / 2 + 16, nextY + 38, colW);
+      if (lS) { tf('leftCol.1'); ctx.fillText(lS, M, nextY + 38, colW); }
+      if (rS) { tf('rightCol.1'); ctx.fillText(rS, W / 2 + 16, nextY + 38, colW); }
+      tfEnd();
       nextY += 108;
     }
     if (slide.caption && !isDuplicateCaption(slide.title, slide.caption)) {
       // Légende sous le visuel : Inter 400, couleur douce (charte), jamais en gras blanc.
       ctx.fillStyle = T.muted;
       ctx.font = '400 34px Inter, sans-serif';
+      tf('caption');
       wrapText(ctx, slide.caption, W - M * 2, 3).forEach((l, k) => ctx.fillText(l, M, nextY + k * 48, W - M * 2));
+      tfEnd();
     }
   } else if (slide.caption) {
     ctx.fillStyle = T.muted;
     ctx.font = '400 32px Inter, sans-serif';
+    tf('caption');
     wrapText(ctx, slide.caption, W - M * 2, 2).forEach((l, k) => ctx.fillText(l, M, footY + 96 + k * 44, W - M * 2));
+    tfEnd();
   }
   drawAttributionFooter(ctx, slide, T, W, H, M);
-  return true;
+  return done();
 }

@@ -233,7 +233,7 @@ test('Interface : barre unique « Ajouter sur cette slide », Annuler, bouton + 
   assert.match(main, /thumb-add/);
   assert.match(main, /e\.key === 'Enter' && !e\.shiftKey/);
   assert.match(main, /\(e\.key === 'z' \|\| e\.key === 'Z'\) && !inField/);
-  assert.match(main, /createHistory\(20\)/);
+  assert.match(main, /createUndoRedo\(40\)/);
 });
 
 test('Nouveau projet : dialogue stylé, trois choix, préférences conservées, stockage vidé', () => {

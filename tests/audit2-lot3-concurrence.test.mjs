@@ -135,7 +135,10 @@ test('B12 / B13 — budgets mémoire : images PDF contrôlées avant allocation,
 
 test('C01 — miniatures du rail rendues à échelle réduite', () => {
   assert.match(main, /const THUMB_SCALE = 0\.3;/);
-  assert.equal((main.match(/\{ \.\.\.meta\(\), scale: THUMB_SCALE \}/g) || []).length, 2);
+  // Temps 1 (fluidité) : un seul chemin de dessin des miniatures (drawThumb), utilisé par le rail complet et par
+  // la mise à jour d'une miniature ; il dessine toujours à l'échelle réduite.
+  assert.equal((main.match(/\{ \.\.\.meta\(\), scale: THUMB_SCALE \}/g) || []).length, 1);
+  assert.match(main, /async function drawThumb\(idx\) \{[\s\S]*?renderSlideToCanvas\(cv, s, idx, state\.slides\.length, \{ \.\.\.meta\(\), scale: THUMB_SCALE \}\)/);
 });
 
 /** IndexedDB minimal en mémoire (open, transaction, get, getAllKeys, put, delete), compte les transactions. */
