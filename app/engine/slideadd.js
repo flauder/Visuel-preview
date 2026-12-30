@@ -305,6 +305,12 @@ function rawTail(raw, normPrefixLen) {
   return src.slice(i).trim();
 }
 
+/** Texte que la consigne « raccourcis » sait vraiment raccourcir (sinon la suggestion n'est pas proposée). */
+export function canShorten(s) {
+  const t = flat(s);
+  return !!t && shorten(t).length < t.length;
+}
+
 function shorten(s) {
   const t = flat(s);
   if (!t) return t;

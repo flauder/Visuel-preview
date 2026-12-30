@@ -212,6 +212,11 @@
         <strong id="studio-project-title" class="project-name">Sans titre</strong>
         <span id="save-indicator" class="save-hint"></span>
       </div>
+      <button type="button" class="cmdk-trigger" id="btn-open-cmdk" aria-haspopup="dialog" aria-expanded="false" aria-controls="cmdk" aria-keyshortcuts="Control+K Meta+K" title="Ajouter un texte, donner une consigne ou lancer une action (Ctrl+K)">
+        <span class="cmdk-trigger-ico" data-icon="sparkles" aria-hidden="true"></span>
+        <span class="cmdk-trigger-txt">Demander ou ajouter…</span>
+        <kbd class="cmdk-trigger-kbd">Ctrl K</kbd>
+      </button>
       <div class="studio-actions">
         <div class="tool-group edit-group" role="group" aria-label="Historique et affichage">
           <button type="button" class="btn btn-quiet btn-icon btn-sm" id="btn-undo" data-icon="undo-2" disabled title="Rien à annuler" aria-label="Annuler"></button>
@@ -259,7 +264,7 @@
 
 
         <div class="stage-canvas">
-          <div class="canvas-frame" id="studio-frame">
+          <div class="canvas-frame" id="studio-frame" tabindex="-1" aria-label="Slide affichée">
             <canvas id="slide-canvas" width="1080" height="1350"></canvas>
             <div class="frame-loading" aria-hidden="true"><span>Composition du visuel</span></div>
           </div>
@@ -267,6 +272,7 @@
 
         <div id="studio-toast" class="studio-toast hidden" role="status" aria-live="polite">
           <span class="st-msg"></span>
+          <span class="st-acts"></span>
           <button type="button" class="btn btn-quiet btn-sm" id="btn-toast-undo" data-icon="undo-2">Annuler</button>
         </div>
 
@@ -286,20 +292,26 @@
           <div id="stage3-status" class="status-banner hidden" role="status" aria-live="polite"></div>
         </div>
 
-        <div class="edit-bar command add-bar" id="add-bar">
-          <div class="add-head">
-            <label class="add-label" for="edit-command">Ajouter sur cette slide</label>
-            <span id="add-scope" class="add-scope">Slide 01</span>
+        <div id="cmdk-scrim" class="cmdk-scrim hidden" aria-hidden="true"></div>
+        <div id="cmdk" class="cmdk hidden" role="dialog" aria-modal="true" aria-labelledby="cmdk-title">
+          <h2 id="cmdk-title" class="sr-only">Demander ou ajouter</h2>
+          <div class="cmdk-head">
+            <div class="cmdk-scope" role="group" aria-label="Portée de la saisie">
+              <button type="button" id="add-scope" class="cmdk-scope-btn" aria-pressed="true" title="Agir sur la slide affichée">Slide 01</button>
+              <button type="button" id="cmdk-scope-deck" class="cmdk-scope-btn" aria-pressed="false" title="Agir sur tout le support">Tout le support</button>
+            </div>
+            <span class="cmdk-esc"><kbd>Échap</kbd> fermer</span>
           </div>
-          <div class="ov-search command-row">
-            <textarea id="edit-command" class="txt" rows="1" autocomplete="off" spellcheck="true" placeholder="Un texte à intégrer ou une consigne pour cette slide"></textarea>
-            <button type="button" class="btn btn-icon" id="btn-mic-edit" data-icon="mic" aria-label="Dicter un texte ou une consigne" title="Dicter un texte ou une consigne"></button>
+          <div class="cmdk-input command-row">
+            <span class="cmdk-glyph" data-icon="sparkles" aria-hidden="true"></span>
+            <label class="add-label" for="edit-command">Ajouter sur cette slide</label>
+            <textarea id="edit-command" class="txt" rows="1" autocomplete="off" spellcheck="true" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="cmdk-list" aria-haspopup="listbox" placeholder="Un texte à intégrer, une consigne ou une action"></textarea>
+            <button type="button" class="btn btn-icon" id="btn-mic-edit" data-icon="mic" aria-label="Dicter un texte ou une consigne" aria-pressed="false" title="Dicter un texte ou une consigne"></button>
             <button type="button" class="btn btn-accent btn-sm" id="btn-apply-edit" data-icon="corner-down-left">Appliquer</button>
           </div>
-          <div class="command-foot">
-            <div id="edit-feedback" class="ov-msg add-feedback hidden" role="status" aria-live="polite"></div>
-            <p class="kbd-hint"><kbd>Entrée</kbd> appliquer · <kbd>Maj</kbd><kbd>Entrée</kbd> à la ligne · <kbd>Ctrl</kbd><kbd>Z</kbd> annuler · <kbd>Ctrl</kbd><kbd>K</kbd> écrire ici · <kbd>←</kbd><kbd>→</kbd> naviguer</p>
-          </div>
+          <div id="edit-feedback" class="cmdk-feedback add-feedback hidden" role="status" aria-live="polite"></div>
+          <div id="cmdk-list" class="cmdk-list" role="listbox" aria-label="Suggestions et actions"></div>
+          <p class="cmdk-foot kbd-hint"><kbd>↑</kbd><kbd>↓</kbd> choisir · <kbd>Entrée</kbd> valider · <kbd>Maj</kbd><kbd>Entrée</kbd> à la ligne · <kbd>Ctrl</kbd><kbd>Z</kbd> annuler après coup</p>
         </div>
       </div>
 

@@ -22,7 +22,9 @@ import { getOpenAIKey, setOpenAIKey, generateImageWithOpenAI } from './openai.js
 import { buildLinkedInPost, validateGeminiPost } from './engine/post.js';
 import { slideDataIssues, exportIssuesMessage } from './engine/chartdata.js';
 import { parseEditCommand, sanitizeActions } from './engine/edit.js';
-import { listOf, classifySlideText, isDeckLevel, integrateContent, applyLocalInstruction, meaningShift, validateSlideRewrite, snapshotDeck, restoreDeckLists, createHistory, formHint } from './engine/slideadd.js';
+import { listOf, classifySlideText, isDeckLevel, integrateContent, applyLocalInstruction, meaningShift, validateSlideRewrite, snapshotDeck, restoreDeckLists, createHistory, formHint, splitLongText, canShorten } from './engine/slideadd.js';
+import { paletteSuggestions, scopeLabel } from './engine/palette.js';
+import { initPalette } from './cmdk.js';
 import { clearDiagramCache } from './infographic.js';
 import { normalizeHumorBeats } from './engine/animate.js';
 import { extractDominantColors, buildBrandPalette, brandToThemePalette } from './engine/brand.js';
@@ -43,6 +45,8 @@ const LIST_KINDS = ['pillars', 'timeline', 'cycle'];
 const cycleStepsOf = s => listOf({ ...s, kind: 'cycle' }).items;
 const QUOTE_KINDS = ['quote', 'infographic'];
 const NON_IMAGE_KINDS = ['cycle', 'pillars', 'timeline', 'split', 'quote', 'infographic', 'typo', 'closing', ...CHART_KINDS];
+// Barre de commande : ce que la saisie ajoute selon la forme de la slide (texte d'exemple du champ)
+const ADD_NOUNS = { pillars: 'un pilier', timeline: 'une étape', cycle: 'une étape', bar: 'une donnée', line: 'une donnée', donut: 'une donnée', radar: 'une donnée', metrics: 'un chiffre clé', quote: 'une citation', infographic: 'une citation', cover: 'un sous-titre' };
 const $ = id => document.getElementById(id);
 const escapeHtml = s => String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 
@@ -103,6 +107,8 @@ const state = {
 // Temps 2 (manipulation directe) : présentation plein écran, opérations du rail, aperçu au survol
 let present = null;
 let railOps = null;
+// Temps 3 : barre de commande (Ctrl+K)
+let palette = null;
 let previewState = null;
 let formatShown = '';
 // Valeurs d'un projet vierge (« Nouveau projet ») : copie prise avant toute restauration
@@ -461,7 +467,9 @@ const editDictation = createDictation({
   },
   onTranscript: (_c, spoken, isFinal) => {
     $('edit-command').value = spoken;
-    if (isFinal) runEditCommand();
+    // Barre de commande : la dictée choisit comme la saisie (action reconnue, sinon texte ou consigne)
+    palette?.refresh();
+    if (isFinal) { if (palette?.isOpen()) palette.activate(); else runEditCommand(); }
   },
   onError: msg => editFeedback(msg, true)
 });
@@ -581,7 +589,7 @@ function goStep(n, { force = false } = {}) {
   if (String(n) === document.body.dataset.activeStep && !force) return;
   stopAllVoice();
   // Sortie du Studio : saisie sur la slide validée, aperçu au survol retiré
-  if (n !== 3) { directEdit?.reset(); cancelPreview(false); }
+  if (n !== 3) { directEdit?.reset(); cancelPreview(false); palette?.close({ restoreFocus: false }); }
   state.step = n;
   document.body.dataset.activeStep = String(n);
   [1, 2, 3, 4].forEach(i => {
@@ -2650,9 +2658,17 @@ document.addEventListener('keydown', e => {
   if (state.step === 3) {
     // Présentation en cours ou dialogue ouvert : ses propres touches
     if (present?.isOpen() || document.querySelector('dialog[open]')) return;
+    // Barre de commande : Ctrl+K / Cmd+K l'ouvre ou la ferme, « / » l'ouvre hors champ de saisie
+    if ((mod && !e.altKey && (e.key === 'k' || e.key === 'K')) || (!inField && !mod && !e.altKey && e.key === '/')) {
+      e.preventDefault();
+      if (palette?.isOpen()) palette.close(); else openPalette();
+      return;
+    }
+    // Palette ouverte : ses propres touches (flèches, Entrée, Échap, Tab)
+    if (palette?.isOpen()) return;
     if (mod && e.key === 'Enter') {
       e.preventDefault();
-      if ($('edit-command').value.trim()) runEditCommand(); else $('edit-command').focus();
+      openPalette();
       return;
     }
     if (mod && !e.shiftKey && !e.altKey && (e.key === 'z' || e.key === 'Z') && !inField) {
@@ -2668,9 +2684,6 @@ document.addEventListener('keydown', e => {
     if (!inField && e.key === 'Escape') directEdit?.deselect();
     if (!inField && !mod && !e.altKey && (e.key === 'f' || e.key === 'F') && state.slides.length) {
       e.preventDefault(); present?.open(); return;
-    }
-    if ((mod && (e.key === 'k' || e.key === 'K')) || (!inField && e.key === '/')) {
-      e.preventDefault(); $('edit-command').focus(); $('edit-command').select(); return;
     }
     if (mod && e.shiftKey && (e.key === 'e' || e.key === 'E')) {
       e.preventDefault(); $('btn-export-pdf').click(); return;
@@ -2853,7 +2866,9 @@ $('btn-post-gemini')?.addEventListener('click', async () => {
 
 // ---- Ajouter sur cette slide (texte ou consigne) et retouche en langage naturel (F10)
 /** Message sous la barre, avec boutons d'action facultatifs ({ label, icon, primary, onClick }). */
+let lastFeedback = null;
 function editFeedback(msg, isErr = false, actions = []) {
+  lastFeedback = { msg, isErr, actions };
   const el = $('edit-feedback');
   el.textContent = '';
   const t = document.createElement('span');
@@ -2877,7 +2892,7 @@ function editFeedback(msg, isErr = false, actions = []) {
   el.classList.toggle('err-text', isErr);
   el.classList.remove('hidden');
 }
-function hideEditFeedback() { $('edit-feedback')?.classList.add('hidden'); }
+function hideEditFeedback() { lastFeedback = null; $('edit-feedback')?.classList.add('hidden'); }
 
 /* Historique global Annuler / Rétablir : état complet du Studio (slides des trois directions, réglages : univers,
  * palette, polices, taille des titres, format, direction et proposition) avant chaque action (40 états au plus).
@@ -3004,15 +3019,12 @@ function noteTypingBurst(key, label) {
 function syncAddScope(idx, kind) {
   const h = formHint(kind);
   if ($('add-scope')) $('add-scope').textContent = `Slide ${String(idx + 1).padStart(2, '0')} · ${h.label}`;
-  if ($('edit-command')) $('edit-command').placeholder = `${h.example.charAt(0).toUpperCase()}${h.example.slice(1)}, ou une consigne`;
+  if ($('edit-command')) $('edit-command').placeholder = `Ajoutez ${ADD_NOUNS[kind] || 'une phrase'}, une consigne ou une action…`;
+  palette?.refresh();
 }
+/** Bouton + d'une miniature : la barre de commande s'ouvre sur cette slide, curseur dans le champ. */
 function focusAddField() {
-  const f = $('edit-command');
-  if (!f) return;
-  f.focus();
-  $('add-bar')?.scrollIntoView({ block: 'nearest' });
-  $('add-bar')?.classList.add('flash');
-  setTimeout(() => $('add-bar')?.classList.remove('flash'), 700);
+  openPalette({ scope: 'slide' });
 }
 function autoGrowCommand() {
   const f = $('edit-command');
@@ -3025,7 +3037,13 @@ const FIELD_NAMES = { title: 'titre', caption: 'conclusion', quote: 'citation', 
 const fieldsLabel = patch => Object.keys(patch).map(k => FIELD_NAMES[k]).filter(Boolean).join(', ');
 
 /** Applique un résultat (champs de la slide + slides à insérer juste après) : trois directions, sauvegarde, rendu. */
-async function applySlideResult(idx, r) {
+/** Modification acquise : la palette se ferme avant le rendu (la slide redessinée n'est plus recouverte) ;
+ *  le message s'affiche ensuite sous la slide. */
+function closePaletteForResult() {
+  if (palette?.isOpen()) palette.close();
+}
+
+async function applySlideResult(idx, r, { closePalette = true } = {}) {
   const s = state.slides[idx];
   if (!s) return { changed: false, inserted: 0 };
   const beforeText = slideTextOf(s);
@@ -3049,6 +3067,7 @@ async function applySlideResult(idx, r) {
   if (inserted) { bumpDeckVersion(); state.active = idx + 1; }
   markUserMutated();
   saveLocal(true);
+  if (closePalette) closePaletteForResult();
   if (inserted) await renderStudio(true);
   else {
     await renderStudio(false);
@@ -3068,12 +3087,14 @@ async function finishSlideText(idx, r, note = '') {
       onClick: async () => {
         if (state.slides[idx] == null) return;
         pushUndo(`nouvelle slide après la ${idx + 1}`);
-        const res = await applySlideResult(idx, { patch: {}, newSlides: r.propose });
+        const res = await applySlideResult(idx, { patch: {}, newSlides: r.propose }, { closePalette: !r.rest });
         if (!res.changed) { dropUndo(); editFeedback(deckLimitMessage(), true); return; }
         // La fin d'un texte trop long reste dans le champ (jamais perdue en silence)
         $('edit-command').value = r.rest || '';
         autoGrowCommand();
         editFeedback(`${res.inserted > 1 ? `${res.inserted} nouvelles slides créées` : `Nouvelle slide ${idx + 2} créée`} juste après avec votre texte.${r.rest ? ' La fin du texte, qui ne tenait pas, est restée dans le champ.' : ''}${res.skipped ? ` ${deckLimitMessage()}` : ''}`);
+        if (palette?.isOpen() && r.rest) palette.refresh();
+        else { palette?.close(); toastFromFeedback(); }
       }
     }]);
     return false;
@@ -3228,6 +3249,7 @@ async function applyEditActions(actions) {
   syncDirectionSlides();
   markUserMutated();
   saveLocal(true);
+  if (done.length) closePaletteForResult();
   await renderStudio(true);
   const imageActions = actions.filter(a => a.type === 'refineImage' && state.slides[a.slide - 1]);
   for (const a of imageActions) {
@@ -3239,25 +3261,93 @@ async function applyEditActions(actions) {
   return done;
 }
 
+/* Tout le support : « remplace A par B » sur chaque slide, retouche globale (moteur puis Gemini si autorisé),
+ * ou texte à intégrer → nouvelle(s) slide(s) juste après la slide affichée. */
+async function runDeckCommand(text) {
+  const idx = state.active;
+  const kind = classifySlideText(text, { slideCount: state.slides.length, active: idx });
+  if (kind === 'instruction') {
+    if (/^(?:remplace[rz]?|change[rz]?|modifie[rz]?)\s+.+?\s+(?:par|en)\s+.+$/i.test(text)) {
+      const hit = [];
+      state.slides.forEach((s, i) => {
+        const r = applyLocalInstruction(s, text, { slideCount: state.slides.length, active: i });
+        if (!r.handled || !r.ok || !r.patch || /^(Titre|Conclusion|Citation) remplac/.test(r.message || '')) return;
+        const prevTitle = s.title;
+        const before = contentSnapshot(s);
+        Object.assign(s, r.patch);
+        const patch = contentDiff(before, s);
+        if (Object.keys(patch).length) { syncTextToDirections(i, patch, prevTitle); hit.push(i + 1); }
+      });
+      if (hit.length) {
+        markUserMutated();
+        saveLocal(true);
+        closePaletteForResult();
+        await renderStudio(true);
+        editFeedback(`Remplacé sur ${hit.length > 1 ? `${hit.length} slides` : 'la slide'} ${hit.join(', ')}.${state.directions?.length > 1 ? ` ${state.directions.length} directions à jour.` : ''}`);
+        return true;
+      }
+    }
+    let { actions, understood } = parseEditCommand(text, { slideCount: state.slides.length, active: idx });
+    if (!understood && geminiForSlides()) {
+      editFeedback('Je demande à Gemini d’interpréter votre consigne…');
+      let res;
+      try {
+        res = await interpretEditWithGemini(text, deckSummaryForAi());
+      } catch (e) {
+        editFeedback(`Gemini n’a pas pu interpréter la consigne : ${e?.message || 'erreur inconnue'}`, true);
+        return false;
+      }
+      actions = sanitizeActions(res?.actions, state.slides.length);
+      understood = actions.length > 0;
+    }
+    if (!understood) {
+      editFeedback('Consigne non comprise pour tout le support. Exemples : « remplace agent par assistant », « univers magazine », « direction 2 », « ajoute une slide citation après la 3 ».', true);
+      return false;
+    }
+    const done = await applyEditActions(actions);
+    editFeedback(done.length ? `Fait : ${done.join(' · ')}.` : 'Rien à modifier.');
+    return done.length > 0;
+  }
+  // Texte : nouvelle(s) slide(s) juste après la slide affichée (3 au plus, la suite reste dans le champ)
+  const { slides: made, rest } = splitLongText(text.replace(/^[«“"]\s*|\s*[»”"]$/g, ''));
+  if (!made.length) { editFeedback('Rien à ajouter.', true); return false; }
+  const res = await applySlideResult(idx, { patch: {}, newSlides: made.map(m => ({ kind: 'typo', ...m })) }, { closePalette: !rest });
+  if (!res.changed) { editFeedback(deckLimitMessage(), true); return false; }
+  editFeedback(`${res.inserted > 1 ? `${res.inserted} nouvelles slides créées` : `Nouvelle slide ${idx + 2} créée`} après la ${idx + 1} avec votre texte.${rest ? ' La fin du texte, qui ne tenait pas, est restée dans le champ.' : ''}`);
+  pendingRest = rest || '';
+  return true;
+}
+let pendingRest = '';
+
+/** Retour d'une modification réussie quand la palette se ferme : message sous la slide, actions proposées, Annuler. */
+function toastFromFeedback() {
+  const fb = lastFeedback;
+  if (!fb || fb.isErr) return;
+  showUndoToast(fb.msg, fb.actions);
+}
+
 async function runEditCommand() {
   const field = $('edit-command');
   const text = field.value.trim();
   if (!text || !state.slides.length || slideTextBusy) return;
   const idx = state.active;
   const slide = state.slides[idx];
+  const deck = palette?.scope() === 'deck';
   const kind = classifySlideText(text, { slideCount: state.slides.length, active: idx });
-  if (kind === 'ambiguous') {
+  if (kind === 'ambiguous' && !deck) {
     editFeedback(`Texte trop court, consigne non comprise : écrivez ${formHint(slide?.kind).example} ou une consigne (« raccourcis la conclusion », « passe en radar »).`, true);
     return;
   }
   const btn = $('btn-apply-edit');
   btn.disabled = true;
   slideTextBusy = true;
-  pushUndo(kind === 'instruction' ? `« ${text.length > 40 ? `${text.slice(0, 38)}…` : text} »` : `ajout sur la slide ${idx + 1}`);
+  pendingRest = '';
+  pushUndo(kind === 'instruction' ? `« ${text.length > 40 ? `${text.slice(0, 38)}…` : text} »` : deck ? `ajout après la slide ${idx + 1}` : `ajout sur la slide ${idx + 1}`);
   let changed = false;
   try {
-    changed = kind === 'instruction' ? await runSlideInstruction(text, idx) : await runSlideContent(text, idx);
-    if (changed) { field.value = ''; autoGrowCommand(); }
+    if (deck) changed = await runDeckCommand(text);
+    else changed = kind === 'instruction' ? await runSlideInstruction(text, idx) : await runSlideContent(text, idx);
+    if (changed) { field.value = pendingRest; autoGrowCommand(); }
   } catch (e) {
     editFeedback(e?.message || 'Modification impossible.', true);
   } finally {
@@ -3266,11 +3356,22 @@ async function runEditCommand() {
     btn.disabled = false;
     updateUndoButton();
   }
+  // Modification faite : la palette se ferme, le résultat s'affiche sous la slide (Annuler à portée de main)
+  if (!palette) return;
+  if (palette.isOpen()) {
+    if (changed && !pendingRest) { palette.close(); toastFromFeedback(); } else palette.refresh();
+  } else if (changed) {
+    // Palette fermée pendant la réponse (Échap) : le résultat est quand même signalé
+    toastFromFeedback();
+  } else if (lastFeedback?.isErr) {
+    setStatus('stage3-status', lastFeedback.msg, 'err');
+  }
 }
-$('btn-apply-edit')?.addEventListener('click', runEditCommand);
+// Bouton Appliquer : valide la ligne choisie dans la palette (le texte saisi, par défaut)
+$('btn-apply-edit')?.addEventListener('click', () => { if (palette) palette.activate(); else runEditCommand(); });
 // Entrée : appliquer · Maj+Entrée : retour à la ligne
 $('edit-command')?.addEventListener('keydown', e => {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); runEditCommand(); }
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (palette) palette.activate(); else runEditCommand(); }
 });
 $('edit-command')?.addEventListener('input', autoGrowCommand);
 
@@ -3392,6 +3493,7 @@ async function resetProject() {
     if ($('direction-cards')) $('direction-cards').innerHTML = '';
     const cv = $('slide-canvas');
     cv.getContext('2d')?.clearRect(0, 0, cv.width, cv.height);
+    palette?.close({ restoreFocus: false });
     hideEditFeedback();
     hidePhotoPicker();
     ['stage2-status', 'stage3-status', 'coach-status'].forEach(id => $(id)?.classList.add('hidden'));
@@ -3828,13 +3930,26 @@ ensureFontsLoaded(state.fontPair).catch(() => {});
 
 // ---- Message annulable sous la slide (opérations du rail, suppression)
 let studioToastTimer = 0;
-function showUndoToast(msg) {
+function showUndoToast(msg, actions = []) {
   const t = $('studio-toast');
   if (!t) return;
   t.querySelector('.st-msg').textContent = msg;
+  t.title = msg;
+  // Actions proposées avec le message (ex. « Refaire l'image »), avant Annuler
+  const box = t.querySelector('.st-acts');
+  box.textContent = '';
+  for (const a of actions || []) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn btn-quiet btn-sm';
+    if (a.icon) b.dataset.icon = a.icon;
+    b.textContent = a.label;
+    b.addEventListener('click', () => { t.classList.add('hidden'); a.onClick(); });
+    box.append(b);
+  }
   t.classList.remove('hidden');
   clearTimeout(studioToastTimer);
-  studioToastTimer = setTimeout(() => t.classList.add('hidden'), 6000);
+  studioToastTimer = setTimeout(() => t.classList.add('hidden'), actions?.length ? 9000 : 6000);
 }
 $('btn-toast-undo')?.addEventListener('click', () => { $('studio-toast')?.classList.add('hidden'); undoLast(); });
 
@@ -4083,3 +4198,128 @@ present = initPresent({
 $('btn-present')?.addEventListener('click', () => present.open());
 syncFormatToggle();
 updateUndoButton();
+
+/* =================== Temps 3 : barre de commande (Ctrl+K) =================== */
+const SHORT_FORMS = { cover: 'Couverture', photo: 'Photo pleine page', 'photo-round': 'Image et texte', typo: 'Typographie', radar: 'Radar', bar: 'Barres', line: 'Courbe', donut: 'Anneau', split: 'Avant / après', metrics: 'Chiffres clés', cycle: 'Cycle', timeline: 'Frise', pillars: 'Piliers', quote: 'Citation', infographic: 'Infographie', closing: 'Clôture' };
+const pad2 = n => String(n).padStart(2, '0');
+
+/** Actions du Studio proposées dans la palette (filtrées en tapant) ; `searchOnly` : visibles seulement en tapant. */
+function paletteCommands() {
+  const n = state.slides.length;
+  const i = state.active;
+  const s = state.slides[i] || {};
+  const busy = !!state.exporting;
+  const fp = normalizeFontSettings(state.fontPair).id;
+  const u = undoHistory.peekUndo();
+  const r = undoHistory.peekRedo();
+  const cmds = [
+    { id: 'slide-new', group: 'Slide', label: 'Nouvelle slide après celle-ci', icon: 'plus', keywords: ['ajouter', 'page', 'inserer'], run: () => railApply({ type: 'insert', at: i + 1 }) },
+    { id: 'slide-dup', group: 'Slide', label: 'Dupliquer la slide', icon: 'copy', shortcut: 'Ctrl D', keywords: ['copier', 'cloner', 'page'], disabled: n >= MAX_DECK_SLIDES, run: () => railApply({ type: 'duplicate', index: i }) },
+    { id: 'slide-del', group: 'Slide', label: 'Supprimer la slide', icon: 'trash', shortcut: 'Suppr', keywords: ['effacer', 'retirer', 'page'], disabled: n <= 1, run: () => railApply({ type: 'delete', index: i }) },
+    { id: 'image-redo', group: 'Slide', label: 'Refaire l’image', icon: 'refresh-cw', keywords: ['nouvelle image', 'photo', 'visuel', 'regenerer'], disabled: NON_IMAGE_KINDS.includes(s.kind), run: () => regenerateSlideImage('') },
+    { id: 'slide-prev', group: 'Slide', label: 'Slide précédente', icon: 'chevron-left', shortcut: '←', keywords: ['page', 'avant'], searchOnly: true, disabled: i <= 0, run: () => stepSlide(-1) },
+    { id: 'slide-next', group: 'Slide', label: 'Slide suivante', icon: 'chevron-right', shortcut: '→', keywords: ['page', 'apres'], searchOnly: true, disabled: i >= n - 1, run: () => stepSlide(1) },
+    { id: 'format-16-9', group: 'Support', label: 'Passer en 16:9', hint: 'Présentation', icon: 'presentation', keywords: ['format', 'paysage', 'presentation', 'wide'], disabled: state.format === '16:9', run: () => setStudioFormat('16:9') },
+    { id: 'format-4-5', group: 'Support', label: 'Passer en 4:5', hint: 'Carrousel LinkedIn', icon: 'layout-grid', keywords: ['format', 'portrait', 'carrousel', 'linkedin'], disabled: state.format !== '16:9', run: () => setStudioFormat('4:5') },
+    { id: 'present', group: 'Support', label: 'Présenter en plein écran', icon: 'play', shortcut: 'F', keywords: ['diaporama', 'projeter', 'presentation'], run: () => present?.open() },
+    { id: 'undo', group: 'Support', label: u ? `Annuler : ${u.label}` : 'Annuler', icon: 'undo-2', shortcut: 'Ctrl Z', keywords: ['annuler', 'retour'], disabled: !u, run: () => undoLast() },
+    { id: 'redo', group: 'Support', label: r ? `Rétablir : ${r.label}` : 'Rétablir', icon: 'redo-2', shortcut: 'Ctrl Y', keywords: ['retablir', 'refaire'], disabled: !r, run: () => redoLast() },
+    { id: 'export-pdf', group: 'Exporter', label: 'Exporter en PDF', hint: 'Tout le support', icon: 'download', shortcut: 'Ctrl Maj E', keywords: ['telecharger', 'pdf'], disabled: busy, run: () => $('btn-export-pdf').click() },
+    { id: 'export-pptx', group: 'Exporter', label: 'Exporter en PPTX', hint: 'PowerPoint', icon: 'presentation', keywords: ['telecharger', 'powerpoint', 'pptx'], disabled: busy, run: () => $('btn-export-pptx').click() },
+    { id: 'export-png', group: 'Exporter', label: 'Exporter la slide en PNG', hint: `Slide ${pad2(i + 1)}`, icon: 'image', keywords: ['telecharger', 'image', 'png'], disabled: busy, run: () => $('btn-export-png').click() },
+    { id: 'post', group: 'Exporter', label: 'Post LinkedIn', icon: 'megaphone', keywords: ['texte', 'publication', 'linkedin'], dialog: true, run: () => $('btn-post').click() },
+    { id: 'anim', group: 'Exporter', label: 'Animation · GIF', icon: 'film', keywords: ['video', 'gif', 'animer'], dialog: true, run: () => $('btn-anim').click() },
+    { id: 'brochure', group: 'Exporter', label: 'Plaquette A4', icon: 'file-text', keywords: ['brochure', 'pdf', 'a4'], disabled: busy, run: () => $('btn-brochure').click() },
+    { id: 'save', group: 'Projet', label: 'Enregistrer le projet', hint: '.json', icon: 'save', keywords: ['sauvegarder', 'fichier', 'json'], run: () => $('btn-save-json').click() },
+    { id: 'open', group: 'Projet', label: 'Ouvrir un projet', hint: '.json', icon: 'folder', keywords: ['charger', 'fichier', 'json'], run: () => $('btn-load-json').click() },
+    { id: 'new-project', group: 'Projet', label: 'Nouveau projet…', hint: 'Tout effacer', icon: 'file-plus', keywords: ['reset', 'remise a zero', 'vider', 'recommencer'], dialog: true, run: () => openResetDialog() },
+    { id: 'keys', group: 'Projet', label: 'Clés IA', icon: 'key', keywords: ['gemini', 'pexels', 'openai', 'api'], searchOnly: true, dialog: true, run: () => $('btn-key').click() }
+  ];
+  (state.directions || []).forEach((d, k) => cmds.push({
+    id: `dir-${k + 1}`, group: 'Direction', label: d.label || `Direction ${k + 1}`, icon: 'compass', keywords: ['direction', String(k + 1)], searchOnly: true,
+    current: k === state.activeDirection, hint: k === state.activeDirection ? 'Actuelle' : '',
+    run: async () => { if (k === state.activeDirection) return; pushUndo('changement de direction'); await switchDirection(k); }
+  }));
+  for (const card of document.querySelectorAll('#universe-cards [data-universe]')) {
+    const id = card.dataset.universe;
+    const un = getUniverse(id);
+    const label = un?.label || card.querySelector('strong,h4,.ver-name')?.textContent?.trim() || id;
+    cmds.push({ id: `univers-${id}`, group: 'Univers', label: `Univers : ${label}`, icon: 'palette', keywords: ['univers', 'theme', 'style', 'couleurs'], searchOnly: true, current: state.universeId === id, hint: state.universeId === id ? 'Actuel' : '', run: () => card.click() });
+  }
+  for (const p of FONT_PAIRS) {
+    cmds.push({ id: `police-${p.id}`, group: 'Police', label: `Police : ${p.label}`, hint: p.id === fp ? 'Actuelle' : p.note, icon: 'type', keywords: ['police', 'typo', 'font', 'caracteres'], searchOnly: true, current: p.id === fp,
+      run: () => { if (p.id === fp) return; cancelPreview(false); pushUndo('changement de police'); applyFontSettings({ id: p.id }, `Police « ${p.label} » appliquée (${p.note}) sur tout le support.`); } });
+  }
+  for (const k of Object.keys(SHORT_FORMS)) {
+    if (!VALID_KINDS.has(k)) continue;
+    cmds.push({ id: `forme-${k}`, group: 'Forme', label: `Forme : ${SHORT_FORMS[k]}`, icon: 'layout-grid', keywords: ['forme', 'passer en', 'mettre en', 'transformer'], searchOnly: true, current: s.kind === k, hint: s.kind === k ? 'Actuelle' : '',
+      run: () => { if (s.kind !== k) document.querySelector(`#shape-pills .shape-pill[data-kind="${k}"]`)?.click(); } });
+  }
+  state.slides.forEach((x, k) => cmds.push({
+    id: `goto-${k + 1}`, group: 'Aller à', label: `Aller à la slide ${pad2(k + 1)}`, hint: String(x.title || '').replace(/\s+/g, ' ').trim().slice(0, 48), icon: 'arrow-right',
+    keywords: ['aller', 'page', 'slide', String(k + 1), ...String(x.title || '').split(/\s+/).slice(0, 8)], searchOnly: true, current: k === i,
+    run: () => stepSlide(0, k)
+  }));
+  return cmds;
+}
+
+function paletteContext() {
+  const i = state.active;
+  const kind = state.slides[i]?.kind;
+  return {
+    slideLabel: scopeLabel('slide', i, formHint(kind).label),
+    target: `slide ${pad2(i + 1)}`,
+    placeholder: $('edit-command')?.placeholder || ''
+  };
+}
+
+function openPalette({ scope = 'slide' } = {}) {
+  if (state.step !== 3 || !state.slides.length || !palette) return;
+  palette.open({ scope });
+}
+
+palette = initPalette({
+  root: $('cmdk'),
+  input: $('edit-command'),
+  list: $('cmdk-list'),
+  scrim: $('cmdk-scrim'),
+  label: document.querySelector('label[for="edit-command"]'),
+  slideScope: $('add-scope'),
+  deckScope: $('cmdk-scope-deck'),
+  context: paletteContext,
+  commands: paletteCommands,
+  suggestions: scope => paletteSuggestions(state.slides[state.active], { index: state.active, total: state.slides.length, format: state.format, scope, canShortenTitle: canShorten(state.slides[state.active]?.title) }),
+  onInput: autoGrowCommand,
+  onEngine: () => runEditCommand(),
+  async onCommand(id) {
+    const cmd = paletteCommands().find(c => c.id === id);
+    if (!cmd || cmd.disabled) return;
+    palette.close({ restoreFocus: !cmd.dialog });
+    lastFeedback = null;
+    await cmd.run();
+  },
+  onOpen() {
+    // Message d'une saisie précédente : retiré (le résultat reste dans le message sous la slide)
+    $('edit-feedback')?.classList.add('hidden');
+    cancelPreview(true);
+    $('studio-toast')?.classList.add('hidden');
+    $('btn-open-cmdk')?.setAttribute('aria-expanded', 'true');
+  },
+  // Univers ou police choisi au clavier : aperçu sur la slide (rien n'est enregistré avant Entrée)
+  onSelect(row) {
+    const m = /^(univers|police)-(.+)$/.exec(row?.id || '');
+    if (!m || row.current) { if (previewState) cancelPreview(true); return; }
+    const key = `${m[1]}:${m[2]}`;
+    if (previewState?.key === key) return;
+    clearTimeout(previewState?.timer);
+    previewState = { key, active: previewState?.active || false, timer: setTimeout(() => runPreview(m[1], m[2], key), 90) };
+  },
+  onClose() {
+    cancelPreview(true);
+    if (editDictation.isActive()) editDictation.stop();
+    $('btn-open-cmdk')?.setAttribute('aria-expanded', 'false');
+  },
+  focusSlide: () => $('studio-frame')?.focus({ preventScroll: true }),
+  keepOpenOn: el => !!el?.closest?.('#btn-open-cmdk')
+});
+$('btn-open-cmdk')?.addEventListener('click', () => { if (palette.isOpen()) palette.close(); else openPalette(); });

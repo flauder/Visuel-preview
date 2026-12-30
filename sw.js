@@ -1,5 +1,5 @@
 /* Studio Editorial — assets locaux uniquement ; zéro API externe. */
-const VERSION='studio-editorial-v7.16';
+const VERSION='studio-editorial-v7.17';
 const CORE=[
  './',
  './index.html',
@@ -56,6 +56,8 @@ const CORE=[
  './app/engine/history.js',
  './app/directedit.js',
  './app/railops.js',
+ './app/cmdk.js',
+ './app/engine/palette.js',
  './app/present.js',
  './fonts/instrument-serif-latin-400-normal.woff2',
  './fonts/inter-latin-400-normal.woff2','./fonts/inter-latin-500-normal.woff2','./fonts/inter-latin-600-normal.woff2','./fonts/inter-latin-700-normal.woff2','./fonts/inter-latin-800-normal.woff2',
