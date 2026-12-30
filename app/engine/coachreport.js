@@ -1,0 +1,286 @@
+/* Compte rendu du Coach oral — calculs purs (zéro DOM, testable sous Node).
+ * Aucun chiffre inventé : tout vient des durées et transcriptions réelles.
+ */
+import { analyzePitch, extractFillers } from '../coach.js';
+
+export const SLIDE_DURATION_MIN = 15;
+export const SLIDE_DURATION_MAX = 55;
+export const WPM_MIN = 110;
+export const WPM_MAX = 165;
+export const WPM_IDEAL_MIN = 125;
+export const WPM_IDEAL_MAX = 155;
+
+export function formatDuration(seconds) {
+  const s = Math.max(0, Math.round(Number(seconds) || 0));
+  if (s < 60) return `${s} s`;
+  return `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`;
+}
+
+function shortTitle(title, max = 44) {
+  const t = String(title || '').replace(/\s*\n\s*/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!t) return 'Sans titre';
+  return t.length > max ? `${t.slice(0, max - 1).replace(/\s+\S*$/, '')}…` : t;
+}
+
+function slideListLabel(slides, max = 4) {
+  const shown = slides.slice(0, max).map(s => `slide ${s.index + 1}`);
+  if (slides.length > max) shown.push(`+${slides.length - max}`);
+  return shown.join(', ');
+}
+
+function buildStrengths(report) {
+  const { totalWords, totalSec, avgWpm, totalFillers, totalSlides, visitedSlides, spokenSlides, slides } = report;
+  if (totalWords === 0) {
+    return ['Aucune parole enregistrée sur cet essai : activez le micro et présentez vos slides à voix haute pour mesurer vos points forts.'];
+  }
+  const out = [];
+  const spoken = slides.filter(s => s.words > 0);
+  const visited = slides.filter(s => s.visited);
+  const okDur = visited.filter(s => s.durationStatus === 'ok');
+  const longDur = visited.filter(s => s.durationStatus === 'long');
+  const shortDur = visited.filter(s => s.durationStatus === 'short');
+  const wpmList = spoken.map(s => s.wpm).filter(v => typeof v === 'number');
+  const minWpm = wpmList.length ? Math.min(...wpmList) : null;
+  const maxWpm = wpmList.length ? Math.max(...wpmList) : null;
+
+  if (avgWpm !== null && avgWpm >= WPM_IDEAL_MIN && avgWpm <= WPM_IDEAL_MAX) {
+    out.push(`Débit moyen dans la zone idéale (${avgWpm} mots/min, cible ${WPM_IDEAL_MIN}–${WPM_IDEAL_MAX}) : clair et fluide.`);
+  } else if (avgWpm !== null && avgWpm >= WPM_MIN && avgWpm <= WPM_MAX) {
+    out.push(`Débit moyen maîtrisé (${avgWpm} mots/min), facile à suivre pour votre auditoire.`);
+  }
+  if (totalFillers === 0) {
+    out.push(`Aucun tic de langage détecté sur les ${totalWords} mots prononcés : prise de parole très propre.`);
+  } else if (totalFillers / Math.max(1, totalWords) <= 0.015) {
+    out.push(`Tics de langage très rares (${totalFillers} seulement pour ${totalWords} mots prononcés).`);
+  }
+  if (visitedSlides > 0 && longDur.length === 0 && shortDur.length === 0) {
+    const secs = visited.map(s => s.elapsedSec);
+    out.push(visitedSlides === 1
+      ? `Durée maîtrisée sur la slide répétée (${formatDuration(secs[0])}, cible ${SLIDE_DURATION_MIN}–${SLIDE_DURATION_MAX} s).`
+      : `Durée équilibrée sur les ${visitedSlides} slides répétées (de ${formatDuration(Math.min(...secs))} à ${formatDuration(Math.max(...secs))} par page).`);
+  } else if (okDur.length >= 1) {
+    out.push(`Durée bien dosée sur ${okDur.length} slide${okDur.length > 1 ? 's' : ''} sur ${visitedSlides} : ${okDur.slice(0, 3).map(s => `slide ${s.index + 1} (${formatDuration(s.elapsedSec)})`).join(', ')}.`);
+  }
+  if (spokenSlides === totalSlides && totalSlides > 1) {
+    out.push(`Enchaînement complet du support : les ${totalSlides} slides ont toutes été présentées en ${formatDuration(totalSec)}.`);
+  }
+  if (wpmList.length >= 2 && (maxWpm - minWpm) <= 30) {
+    out.push(`Rythme régulier d’une slide à l’autre (écart contenu à ${maxWpm - minWpm} mots/min).`);
+  }
+  const best = spoken.filter(s => typeof s.score === 'number').sort((a, b) => b.score - a.score || a.index - b.index)[0];
+  if (best && best.score >= 75) {
+    out.push(`Slide ${best.index + 1} (« ${shortTitle(best.title, 34)} ») particulièrement solide : score ${best.score}/100 (${formatDuration(best.elapsedSec)}, ${best.wpm} mots/min).`);
+  }
+  if (totalFillers > 0) {
+    const cleanSlides = spoken.filter(s => s.fillers === 0);
+    if (cleanSlides.length >= 1) {
+      out.push(`Aucun tic de langage sur ${cleanSlides.length} slide${cleanSlides.length > 1 ? 's' : ''} (${slideListLabel(cleanSlides)}).`);
+    }
+  }
+  if (!out.length) {
+    out.push(`Prise de parole mesurée sur ${spokenSlides} slide${spokenSlides > 1 ? 's' : ''} (${totalWords} mots en ${formatDuration(totalSec)}) : une base concrète pour progresser.`);
+  }
+  return out.slice(0, 3);
+}
+
+function buildImprovements(report) {
+  const { totalWords, totalSec, avgWpm, totalFillers, fillerSummary, slides } = report;
+  if (totalWords === 0) {
+    return [totalSec > 0
+      ? `Vérifier le microphone : ${formatDuration(totalSec)} chronométrées mais aucun mot transcrit.`
+      : 'Présentez au moins une slide à voix haute pour mesurer votre débit et détecter vos tics de langage.'];
+  }
+  const out = [];
+  const spoken = slides.filter(s => s.words > 0);
+  const longSlides = slides.filter(s => s.durationStatus === 'long');
+  const shortSlides = slides.filter(s => s.durationStatus === 'short');
+  const skippedSlides = slides.filter(s => s.durationStatus === 'skipped');
+  const fastSlides = spoken.filter(s => s.wpmStatus === 'fast');
+  const slowSlides = spoken.filter(s => s.wpmStatus === 'slow');
+  const wpmList = spoken.map(s => s.wpm).filter(v => typeof v === 'number');
+  const minWpm = wpmList.length ? Math.min(...wpmList) : null;
+  const maxWpm = wpmList.length ? Math.max(...wpmList) : null;
+
+  if (totalFillers > 0) {
+    const terms = fillerSummary.slice(0, 3).map(f => `« ${f.term} » ×${f.count}`).join(', ');
+    const where = spoken.filter(s => s.fillers > 0).sort((a, b) => b.fillers - a.fillers || a.index - b.index)
+      .slice(0, 3).map(s => `slide ${s.index + 1} (${s.fillers})`).join(', ');
+    out.push(`Réduire les ${totalFillers} tic${totalFillers > 1 ? 's' : ''} de langage (${terms}), concentrés sur ${where} : remplacez-les par une pause silencieuse.`);
+  }
+  if (longSlides.length > 0) {
+    const list = longSlides.slice(0, 3).map(s => `slide ${s.index + 1} (${formatDuration(s.elapsedSec)})`).join(', ');
+    out.push(`Raccourcir ${longSlides.length > 1 ? `les ${longSlides.length} slides trop longues` : 'la slide trop longue'} (> ${SLIDE_DURATION_MAX} s) : ${list}. Visez 30 à 45 s par page.`);
+  }
+  if (avgWpm !== null && avgWpm > WPM_MAX) {
+    out.push(`Ralentir le débit moyen (${avgWpm} mots/min, cible ${WPM_IDEAL_MIN}–${WPM_IDEAL_MAX}) en marquant un temps d’arrêt après chaque idée clé.`);
+  } else if (fastSlides.length > 0) {
+    out.push(`Modérer le débit sur ${fastSlides.length > 1 ? `les ${fastSlides.length} slides rapides` : 'la slide rapide'} (> ${WPM_MAX} mots/min) : ${fastSlides.slice(0, 3).map(s => `slide ${s.index + 1} (${s.wpm} mots/min)`).join(', ')}.`);
+  }
+  if (avgWpm !== null && avgWpm < WPM_MIN) {
+    out.push(`Dynamiser le débit moyen (${avgWpm} mots/min, cible ${WPM_IDEAL_MIN}–${WPM_IDEAL_MAX}) pour soutenir l’attention.`);
+  } else if (slowSlides.length > 0) {
+    out.push(`Dynamiser ${slowSlides.length > 1 ? `les ${slowSlides.length} slides lentes` : 'la slide lente'} (< ${WPM_MIN} mots/min) : ${slowSlides.slice(0, 3).map(s => `slide ${s.index + 1} (${s.wpm} mots/min)`).join(', ')}.`);
+  }
+  if (shortSlides.length > 0) {
+    out.push(`Développer ${shortSlides.length > 1 ? `les ${shortSlides.length} slides trop courtes` : 'la slide trop courte'} (< ${SLIDE_DURATION_MIN} s) : ${shortSlides.slice(0, 3).map(s => `slide ${s.index + 1} (${formatDuration(s.elapsedSec)})`).join(', ')}.`);
+  }
+  if (skippedSlides.length > 0) {
+    out.push(`Répéter ${skippedSlides.length > 1 ? `les ${skippedSlides.length} slides non abordées` : 'la slide non abordée'} (${slideListLabel(skippedSlides)}) pour vérifier la durée complète.`);
+  }
+  if (wpmList.length >= 2 && (maxWpm - minWpm) > 45) {
+    out.push(`Harmoniser le débit entre les slides : écart mesuré de ${maxWpm - minWpm} mots/min (de ${minWpm} à ${maxWpm} mots/min).`);
+  }
+  if (out.length < 3 && avgWpm !== null && avgWpm >= WPM_MIN && avgWpm <= WPM_MAX && (avgWpm < WPM_IDEAL_MIN || avgWpm > WPM_IDEAL_MAX)) {
+    out.push(`Recentrer légèrement le débit moyen (${avgWpm} mots/min) vers le cœur de cible ${WPM_IDEAL_MIN}–${WPM_IDEAL_MAX} mots/min.`);
+  }
+  if (out.length < 3 && spoken.length >= 2) {
+    const longest = spoken.slice().sort((a, b) => b.elapsedSec - a.elapsedSec)[0];
+    if (longest && longest.elapsedSec > 45 && longest.elapsedSec <= SLIDE_DURATION_MAX) {
+      out.push(`Surveiller la durée de la slide ${longest.index + 1} (${formatDuration(longest.elapsedSec)}), proche du seuil des ${SLIDE_DURATION_MAX} s.`);
+    }
+  }
+  if (!out.length) {
+    out.push('Aucun point faible majeur mesuré sur cet essai : enchaînez une nouvelle répétition pour confirmer cette régularité.');
+  }
+  return out.slice(0, 3);
+}
+
+export function buildCoachReport({ slides = [], segments = [], projectTitle = '', date = '' } = {}) {
+  const deck = Array.isArray(slides) ? slides : [];
+  const segs = Array.isArray(segments) ? segments : [];
+  const fillerMap = new Map();
+
+  const slideReports = deck.map((s, index) => {
+    const seg = segs[index] || {};
+    const transcript = Array.isArray(seg.transcripts)
+      ? seg.transcripts.map(t => String(t || '').trim()).filter(Boolean).join(' ')
+      : String(seg.transcript || '').trim();
+    const rawSec = Math.max(0, Number(seg.rawSec) || 0);
+    const extracted = extractFillers(transcript);
+    const wordsCount = transcript ? transcript.split(/\s+/).filter(w => /[\p{L}\p{N}]/u.test(w)).length : 0;
+    const elapsedSec = wordsCount > 0 ? Math.max(1, Math.round(rawSec)) : Math.round(rawSec);
+    const visited = !!seg.visited || elapsedSec > 0 || wordsCount > 0;
+
+    let wpm = null;
+    let score = null;
+    if (wordsCount > 0) {
+      const pitch = analyzePitch(transcript, elapsedSec);
+      wpm = pitch.wpm;
+      score = pitch.score;
+    }
+
+    for (const [term, count] of Object.entries(extracted.counts)) {
+      const cur = fillerMap.get(term) || { term, count: 0, slides: [] };
+      cur.count += count;
+      cur.slides.push(index + 1);
+      fillerMap.set(term, cur);
+    }
+
+    let durationStatus = 'ok';
+    let durationLabel = 'Maîtrisée';
+    if (!visited) { durationStatus = 'skipped'; durationLabel = 'Non répétée'; }
+    else if (elapsedSec > SLIDE_DURATION_MAX) { durationStatus = 'long'; durationLabel = `Trop longue (> ${SLIDE_DURATION_MAX} s)`; }
+    else if (elapsedSec < SLIDE_DURATION_MIN) { durationStatus = 'short'; durationLabel = `Trop courte (< ${SLIDE_DURATION_MIN} s)`; }
+
+    let wpmStatus = 'none';
+    let wpmLabel = '—';
+    if (wpm !== null) {
+      if (wpm > WPM_MAX) { wpmStatus = 'fast'; wpmLabel = 'Rapide'; }
+      else if (wpm < WPM_MIN) { wpmStatus = 'slow'; wpmLabel = 'Lent'; }
+      else { wpmStatus = 'ok'; wpmLabel = 'Fluide'; }
+    }
+
+    return {
+      index,
+      title: String(s?.title || '').replace(/\s*\n\s*/g, ' ').replace(/\s+/g, ' ').trim() || `Slide ${index + 1}`,
+      elapsedSec, words: wordsCount, wpm, fillers: extracted.total, fillerCounts: extracted.counts,
+      score, durationStatus, durationLabel, wpmStatus, wpmLabel, transcript, visited
+    };
+  });
+
+  const totalSec = slideReports.reduce((a, s) => a + s.elapsedSec, 0);
+  const totalWords = slideReports.reduce((a, s) => a + s.words, 0);
+  const totalFillers = slideReports.reduce((a, s) => a + s.fillers, 0);
+  const visitedSlides = slideReports.filter(s => s.visited).length;
+  const spoken = slideReports.filter(s => s.words > 0);
+  const avgWpm = totalWords > 0 && totalSec > 0 ? Math.round(totalWords / (totalSec / 60)) : null;
+  const scored = spoken.filter(s => typeof s.score === 'number');
+  const globalScore = scored.length ? Math.round(scored.reduce((a, s) => a + s.score, 0) / scored.length) : null;
+  const fillerSummary = [...fillerMap.values()].sort((a, b) => b.count - a.count || a.term.localeCompare(b.term, 'fr'));
+
+  const base = {
+    id: `cr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    date: date || new Date().toISOString(),
+    projectTitle: String(projectTitle || deck[0]?.title || 'Présentation').replace(/\s*\n\s*/g, ' ').trim().slice(0, 120),
+    totalSec, totalWords, avgWpm, totalFillers, globalScore,
+    totalSlides: slideReports.length, visitedSlides, spokenSlides: spoken.length,
+    slides: slideReports, fillerSummary
+  };
+  return { ...base, strengths: buildStrengths(base), improvements: buildImprovements(base) };
+}
+
+export function computeScoreProgression(history = [], report = null) {
+  if (!report || typeof report.globalScore !== 'number') {
+    return { previousScore: null, delta: null, trend: 'none', label: 'Aucun score mesuré' };
+  }
+  const list = Array.isArray(history) ? history : [];
+  const idx = list.findIndex(item => item && item.id === report.id);
+  const prev = (idx >= 0 ? list.slice(idx + 1) : list).find(item => item && typeof item.globalScore === 'number');
+  if (!prev) return { previousScore: null, delta: null, trend: 'first', label: 'Premier essai noté' };
+  const delta = report.globalScore - prev.globalScore;
+  if (delta > 0) return { previousScore: prev.globalScore, delta, trend: 'up', label: `+${delta} pt${delta > 1 ? 's' : ''} vs essai précédent (${prev.globalScore}/100)` };
+  if (delta < 0) return { previousScore: prev.globalScore, delta, trend: 'down', label: `−${Math.abs(delta)} pt${Math.abs(delta) > 1 ? 's' : ''} vs essai précédent (${prev.globalScore}/100)` };
+  return { previousScore: prev.globalScore, delta: 0, trend: 'flat', label: `Score stable (${prev.globalScore}/100)` };
+}
+
+export function formatReportText(report, { progression = null, geminiAdvice = null } = {}) {
+  if (!report) return '';
+  let dateStr = String(report.date || '');
+  try { dateStr = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long', timeStyle: 'short' }).format(new Date(report.date)); } catch {}
+  const lines = [
+    'COMPTE RENDU — COACH ORAL', `${report.projectTitle}`, `Date : ${dateStr}`, '',
+    'MESURES GLOBALES',
+    `- Score global : ${report.globalScore !== null ? `${report.globalScore} / 100` : '—'}${progression?.label ? ` (${progression.label})` : ''}`,
+    `- Durée totale : ${formatDuration(report.totalSec)} (${report.visitedSlides} / ${report.totalSlides} slides répétées)`,
+    `- Débit moyen : ${report.avgWpm !== null ? `${report.avgWpm} mots/min` : '—'} (${report.totalWords} mots)`,
+    `- Tics de langage : ${report.totalFillers}`, '',
+    'POINTS FORTS', ...(report.strengths || []).map((t, i) => `${i + 1}. ${t}`), '',
+    'AXES D’AMÉLIORATION', ...(report.improvements || []).map((t, i) => `${i + 1}. ${t}`), '',
+    'DÉTAIL PAR SLIDE',
+    ...(report.slides || []).map(s => {
+      const fl = s.fillers > 0 ? `${s.fillers} (${Object.entries(s.fillerCounts || {}).map(([k, v]) => `${k} ×${v}`).join(', ')})` : '0';
+      return `- Slide ${String(s.index + 1).padStart(2, '0')} — ${s.title} : ${formatDuration(s.elapsedSec)} [${s.durationLabel}] · Débit ${s.wpm !== null ? `${s.wpm} mots/min` : '—'} · Tics ${fl} · Score ${s.score !== null ? `${s.score}/100` : '—'}`;
+    })
+  ];
+  if (report.fillerSummary?.length) {
+    lines.push('', 'TICS DE LANGAGE DÉTECTÉS', ...report.fillerSummary.map(f => `- « ${f.term} » : ${f.count}× (slide${f.slides.length > 1 ? 's' : ''} ${f.slides.join(', ')})`));
+  }
+  if (geminiAdvice) {
+    lines.push('', 'CONSEILS DÉTAILLÉS (GEMINI)');
+    if (geminiAdvice.summary) lines.push(geminiAdvice.summary);
+    if (geminiAdvice.delivery?.length) lines.push('Voix et rythme :', ...geminiAdvice.delivery.map(d => `- ${d}`));
+    if (geminiAdvice.structure?.length) lines.push('Propos et transitions :', ...geminiAdvice.structure.map(d => `- ${d}`));
+    if (geminiAdvice.slideNotes?.length) lines.push('Notes par slide :', ...geminiAdvice.slideNotes.map(n => `- Slide ${n.slide} : ${n.advice}`));
+  }
+  lines.push('', 'TRANSCRIPTION COMPLÈTE PAR SLIDE');
+  for (const s of report.slides || []) {
+    lines.push(`Slide ${String(s.index + 1).padStart(2, '0')} — ${s.title} (${formatDuration(s.elapsedSec)}${s.wpm !== null ? `, ${s.wpm} mots/min` : ''})`);
+    lines.push(s.transcript || '(Aucune parole enregistrée sur cette slide.)', '');
+  }
+  return lines.join('\n').trim();
+}
+
+export function validateGeminiCoachAdvice(raw, slideCount = 50) {
+  if (!raw || typeof raw !== 'object') return null;
+  const cleanStr = (v, max = 260) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, max);
+  const cleanArr = (arr, maxItems = 4) => (Array.isArray(arr) ? arr : []).map(v => cleanStr(v, 240)).filter(Boolean).slice(0, maxItems);
+  const summary = cleanStr(raw.summary, 420);
+  const delivery = cleanArr(raw.delivery, 4);
+  const structure = cleanArr(raw.structure, 4);
+  const slideNotes = (Array.isArray(raw.slideNotes) ? raw.slideNotes : [])
+    .filter(n => n && typeof n === 'object')
+    .map(n => ({ slide: Number(n.slide), advice: cleanStr(n.advice, 240) }))
+    .filter(n => Number.isInteger(n.slide) && n.slide >= 1 && n.slide <= Math.max(1, slideCount) && n.advice)
+    .slice(0, 5);
+  return (!summary && !delivery.length && !structure.length && !slideNotes.length) ? null : { summary, delivery, structure, slideNotes };
+}

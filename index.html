@@ -601,46 +601,161 @@
 
   <!-- ==================== 4. COACH ORAL ==================== -->
   <section id="stage-4" class="stage-coach hidden">
-    <div class="coach-grid">
-      <div class="coach-stage">
-        <div class="stage-canvas">
-          <div class="canvas-frame" id="coach-frame">
-            <canvas id="coach-canvas" width="1080" height="1350"></canvas>
+    <div id="coach-live" class="coach-live">
+      <div class="coach-grid">
+        <div class="coach-stage">
+          <div class="stage-canvas">
+            <div class="canvas-frame" id="coach-frame">
+              <canvas id="coach-canvas" width="1080" height="1350"></canvas>
+            </div>
+          </div>
+          <div class="slide-nav">
+            <button type="button" class="btn btn-icon" id="btn-coach-prev" data-icon="chevron-left" aria-label="Slide précédente"></button>
+            <strong id="coach-counter" class="counter-txt">Slide 1 / 6</strong>
+            <button type="button" class="btn btn-icon" id="btn-coach-next" data-icon="chevron-right" aria-label="Slide suivante"></button>
           </div>
         </div>
-        <div class="slide-nav">
-          <button type="button" class="btn btn-icon" id="btn-coach-prev" data-icon="chevron-left" aria-label="Slide précédente"></button>
-          <strong id="coach-counter" class="counter-txt">Slide 1 / 6</strong>
-          <button type="button" class="btn btn-icon" id="btn-coach-next" data-icon="chevron-right" aria-label="Slide suivante"></button>
+
+        <div class="coach-panel stack-16">
+          <div>
+            <p class="eyebrow">Étape 04 · Coach de présentation</p>
+            <h2 class="h2-coach">Répétez à voix haute.</h2>
+            <p class="p-muted">Chronomètre, débit en mots par minute, tics de langage (« euh », « du coup ») et commande vocale « slide suivante ».</p>
+          </div>
+
+          <div class="coach-rec-actions">
+            <button type="button" class="btn btn-accent btn-lg" id="btn-coach-rec" data-icon="mic">Démarrer la répétition</button>
+            <button type="button" class="btn btn-ghost btn-sm hidden" id="btn-coach-open-report" data-icon="file-text">Voir le compte rendu</button>
+          </div>
+          <div id="coach-status" class="status-banner hidden" role="status" aria-live="polite"></div>
+
+          <div class="kpi-strip">
+            <div class="kpi-box"><strong id="kpi-time">0 s</strong><span>Durée</span></div>
+            <div class="kpi-box" id="kpi-box-wpm"><strong id="kpi-wpm">—</strong><span>Mots / min</span></div>
+            <div class="kpi-box" id="kpi-box-fillers"><strong id="kpi-fillers">0</strong><span>Tics</span></div>
+            <div class="kpi-box" id="kpi-box-score"><strong id="kpi-score">—</strong><span>Score</span></div>
+          </div>
+
+          <div>
+            <p class="field-label">Ce que vous venez de dire</p>
+            <div class="transcript-box" id="coach-transcript">Appuyez sur « Démarrer la répétition » et présentez cette page.</div>
+          </div>
+
+          <div>
+            <p class="field-label">Retour du coach</p>
+            <ul id="coach-tips" class="da-tips"></ul>
+          </div>
         </div>
       </div>
+    </div>
 
-      <div class="coach-panel stack-16">
-        <div>
-          <p class="eyebrow">Étape 04 · Coach de présentation</p>
-          <h2 class="h2-coach">Répétez à voix haute.</h2>
-          <p class="p-muted">Chronomètre, débit en mots par minute, tics de langage (« euh », « du coup ») et commande vocale « slide suivante ».</p>
-        </div>
+    <div id="coach-report" class="coach-report hidden" aria-label="Compte rendu de répétition">
+      <div class="cr-wrap">
+        <header class="cr-head">
+          <div>
+            <p class="eyebrow">Étape 04 · Compte rendu du Coach oral</p>
+            <h2 class="h2-section" id="cr-title">Compte rendu de répétition</h2>
+            <p class="p-muted" id="cr-meta"></p>
+          </div>
+          <div class="cr-head-actions">
+            <button type="button" class="btn btn-quiet btn-sm" id="btn-cr-back" data-icon="chevron-left">Retour au Coach</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-cr-restart" data-icon="mic">Nouvelle répétition</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-cr-copy" data-icon="copy">Copier</button>
+            <button type="button" class="btn btn-accent btn-sm" id="btn-cr-pdf" data-icon="download">Exporter le compte rendu en PDF</button>
+          </div>
+        </header>
 
-        <button type="button" class="btn btn-accent btn-lg" id="btn-coach-rec" data-icon="mic">Démarrer la répétition</button>
-        <div id="coach-status" class="status-banner hidden" role="status" aria-live="polite"></div>
+        <div id="cr-status" class="status-banner hidden" role="status" aria-live="polite"></div>
 
-        <div class="kpi-strip">
-          <div class="kpi-box"><strong id="kpi-time">0 s</strong><span>Durée</span></div>
-          <div class="kpi-box" id="kpi-box-wpm"><strong id="kpi-wpm">—</strong><span>Mots / min</span></div>
-          <div class="kpi-box" id="kpi-box-fillers"><strong id="kpi-fillers">0</strong><span>Tics</span></div>
-          <div class="kpi-box" id="kpi-box-score"><strong id="kpi-score">—</strong><span>Score</span></div>
-        </div>
+        <section class="cr-kpis" aria-label="Mesures globales">
+          <div class="cr-kpi cr-kpi-score" id="cr-kpi-score-box">
+            <span class="cr-kpi-label">Score global</span>
+            <strong id="cr-score">—</strong>
+            <small id="cr-progression"></small>
+          </div>
+          <div class="cr-kpi">
+            <span class="cr-kpi-label">Durée totale</span>
+            <strong id="cr-duration">0 s</strong>
+            <small id="cr-coverage"></small>
+          </div>
+          <div class="cr-kpi" id="cr-kpi-wpm-box">
+            <span class="cr-kpi-label">Débit moyen</span>
+            <strong id="cr-wpm">—</strong>
+            <small id="cr-wpm-note">Cible : 125–155 mots/min</small>
+          </div>
+          <div class="cr-kpi" id="cr-kpi-fillers-box">
+            <span class="cr-kpi-label">Tics de langage</span>
+            <strong id="cr-fillers">0</strong>
+            <small id="cr-fillers-note"></small>
+          </div>
+        </section>
 
-        <div>
-          <p class="field-label">Ce que vous venez de dire</p>
-          <div class="transcript-box" id="coach-transcript">Appuyez sur « Démarrer la répétition » et présentez cette page.</div>
-        </div>
+        <section class="cr-two-col" aria-label="Points forts et axes d’amélioration">
+          <article class="cr-card">
+            <p class="field-label">Points forts</p>
+            <ol id="cr-strengths" class="da-tips cr-list-ok"></ol>
+          </article>
+          <article class="cr-card">
+            <p class="field-label">Axes d’amélioration</p>
+            <ol id="cr-improvements" class="da-tips cr-list-warn"></ol>
+          </article>
+        </section>
 
-        <div>
-          <p class="field-label">Retour du coach</p>
-          <ul id="coach-tips" class="da-tips"></ul>
-        </div>
+        <section class="cr-card" aria-labelledby="cr-slides-heading">
+          <div class="cr-sec-head">
+            <h3 id="cr-slides-heading" class="cr-h3">Détail par slide</h3>
+            <span class="meta-count" id="cr-slides-summary"></span>
+          </div>
+          <div class="cr-table-wrap">
+            <table class="cr-table">
+              <thead>
+                <tr><th>Slide</th><th>Durée</th><th>Débit</th><th>Tics</th><th>Score</th><th>Repère</th></tr>
+              </thead>
+              <tbody id="cr-slides-body"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="cr-two-col cr-mid-grid">
+          <article class="cr-card" aria-labelledby="cr-fillers-heading">
+            <div class="cr-sec-head">
+              <h3 id="cr-fillers-heading" class="cr-h3">Tics de langage détectés</h3>
+              <span class="meta-count" id="cr-fillers-count"></span>
+            </div>
+            <div id="cr-fillers-detail"></div>
+          </article>
+
+          <article class="cr-card" aria-labelledby="cr-history-heading">
+            <div class="cr-sec-head">
+              <h3 id="cr-history-heading" class="cr-h3">Historique (10 derniers essais)</h3>
+              <button type="button" class="btn btn-quiet btn-sm hidden" id="btn-cr-clear-history" data-icon="trash">Effacer</button>
+            </div>
+            <div class="cr-chart-box">
+              <canvas id="cr-history-canvas" width="520" height="148" aria-label="Évolution du score des répétitions"></canvas>
+            </div>
+            <ul id="cr-history-list" class="cr-history-list"></ul>
+          </article>
+        </section>
+
+        <section id="cr-gemini-section" class="cr-card cr-gemini hidden" aria-labelledby="cr-gemini-heading">
+          <div class="cr-sec-head">
+            <div>
+              <h3 id="cr-gemini-heading" class="cr-h3">Conseils détaillés avec Gemini</h3>
+              <p class="p-muted">Optionnel : rien n’est envoyé sans votre clic. Envoie la transcription et les mesures de cet essai à Gemini.</p>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-coach-gemini" data-icon="sparkles">Conseils détaillés avec Gemini</button>
+          </div>
+          <div id="cr-gemini-status" class="status-banner hidden" role="status" aria-live="polite"></div>
+          <div id="cr-gemini-body" class="cr-gemini-body hidden"></div>
+        </section>
+
+        <section class="cr-card" aria-labelledby="cr-transcript-heading">
+          <div class="cr-sec-head">
+            <h3 id="cr-transcript-heading" class="cr-h3">Transcription complète par slide</h3>
+            <span class="meta-count" id="cr-words-total"></span>
+          </div>
+          <div id="cr-transcripts" class="cr-transcripts"></div>
+        </section>
       </div>
     </div>
   </section>

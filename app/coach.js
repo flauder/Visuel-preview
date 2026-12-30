@@ -1,8 +1,30 @@
-/* Presentation Voice Coach (100% free local analysis).
- * Measures elapsed time per slide, speaking pace (words/min), and French filler words.
- */
+/* Presentation Voice Coach (100% free local analysis). */
 
-const FILLERS = /(?:^|[^\p{L}\p{N}_])(euh+|du coup|en fait|voil[àa]|genre|ben|bah|donc euh|truc|machin)(?![\p{L}\p{N}_])/giu;
+export const FILLERS = /(?:^|[^\p{L}\p{N}_])(euh+|du coup|en fait|voil[àa]|genre|ben|bah|donc euh|truc|machin)(?![\p{L}\p{N}_])/giu;
+
+export function normalizeFillerTerm(raw) {
+  const s = String(raw || '').toLowerCase().trim();
+  if (/^euh+$/.test(s)) return 'euh';
+  if (/^voil[àa]$/.test(s)) return 'voilà';
+  if (/^donc\s+euh+$/.test(s)) return 'donc euh';
+  return s;
+}
+
+export function extractFillers(transcript) {
+  const clean = String(transcript || '').trim();
+  const matches = [];
+  const counts = {};
+  let m;
+  FILLERS.lastIndex = 0;
+  while ((m = FILLERS.exec(clean)) !== null) {
+    if (m[1]) {
+      const term = normalizeFillerTerm(m[1]);
+      matches.push(term);
+      counts[term] = (counts[term] || 0) + 1;
+    }
+  }
+  return { total: matches.length, matches, counts };
+}
 
 export function analyzePitch(transcript, elapsedSec) {
   const clean = String(transcript || '').trim();
@@ -10,13 +32,9 @@ export function analyzePitch(transcript, elapsedSec) {
   const count = words.length;
   const minutes = Math.max(elapsedSec / 60, 1 / 60);
   const wpm = count > 0 ? Math.round(count / minutes) : 0;
-  const matches = [];
-  let m;
-  FILLERS.lastIndex = 0;
-  while ((m = FILLERS.exec(clean)) !== null) {
-    if (m[1]) matches.push(m[1]);
-  }
-  const fillers = matches.length;
+  const extracted = extractFillers(clean);
+  const matches = extracted.matches;
+  const fillers = extracted.total;
 
   const tips = [];
   if (count === 0) {
@@ -30,7 +48,7 @@ export function analyzePitch(transcript, elapsedSec) {
     else if (elapsedSec >= 15) tips.push(`Durée maîtrisée (${Math.round(elapsedSec)} s) pour cette slide.`);
 
     if (fillers === 0) tips.push('Aucun tic de langage détecté : prise de parole très propre.');
-    else tips.push(`${fillers} tic(s) de langage détecté(s) (${[...new Set(matches.map(m => m.toLowerCase()))].slice(0, 3).join(', ')}) : remplacez-les par une pause silencieuse.`);
+    else tips.push(`${fillers} tic(s) de langage détecté(s) (${[...new Set(matches)].slice(0, 3).join(', ')}) : remplacez-les par une pause silencieuse.`);
   }
 
   let score = 100;
@@ -43,5 +61,5 @@ export function analyzePitch(transcript, elapsedSec) {
     score = Math.max(40, score);
   }
 
-  return { words: count, wpm, fillers, elapsedSec: Math.round(elapsedSec), score, tips };
+  return { words: count, wpm, fillers, fillerCounts: extracted.counts, elapsedSec: Math.round(elapsedSec), score, tips };
 }

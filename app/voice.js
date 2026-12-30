@@ -124,6 +124,7 @@ export function detectVoiceCommand(spoken) {
   const s = String(spoken || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
   if (/\b(slide|page)\s+suivante\b/.test(s)) return 'next';
   if (/\b(slide|page)\s+precedente\b/.test(s)) return 'prev';
+  if (/\b(terminer|finir|arreter)\s+(la\s+)?(repetition|l'essai)\b|\bcompte\s+rendu\b/.test(s)) return 'finish';
   if (/\b(genere|generer)\s+(les\s+)?images\b/.test(s)) return 'generate_images';
   if (/\b(exporte|exporter|telecharge)\s+(en\s+)?pdf\b/.test(s)) return 'export_pdf';
   return null;

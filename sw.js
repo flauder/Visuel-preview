@@ -1,5 +1,5 @@
 /* Studio Editorial — assets locaux uniquement ; zéro API externe. */
-const VERSION='studio-editorial-v7.17';
+const VERSION='studio-editorial-v7.18';
 const CORE=[
  './',
  './index.html',
@@ -10,6 +10,8 @@ const CORE=[
  './app/gemini.js',
  './app/renderer.js',
  './app/coach.js',
+  './app/coachreport.js',
+  './app/engine/coachreport.js',
  './app/exports.js',
  './app/storage.js',
  './app/engine/brief.js',

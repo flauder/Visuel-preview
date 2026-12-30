@@ -1057,3 +1057,30 @@ Renvoie uniquement les champs modifiés, en JSON : {"title"?: "...", "caption"?:
 Slide actuelle : ${JSON.stringify(cur)}
 Autres pages du support : ${JSON.stringify((deckTitles || []).slice(0, 50))}`, { temperature: 0.3, fetchImpl, signal });
 }
+
+/** Coach oral (étape 04) : conseils détaillés optionnels, uniquement sur clic explicite. */
+export async function generateCoachAdviceWithGemini(report, { audience = 'Dirigeants', objective = 'expliquer', tone = 'sobre', signal = null, fetchImpl = null } = {}) {
+  const payload = {
+    project: String(report?.projectTitle || '').slice(0, 120),
+    audience, objective, tone,
+    global: {
+      totalSec: report?.totalSec ?? 0, totalWords: report?.totalWords ?? 0, avgWpm: report?.avgWpm ?? null,
+      totalFillers: report?.totalFillers ?? 0, globalScore: report?.globalScore ?? null,
+      fillers: (report?.fillerSummary || []).slice(0, 10)
+    },
+    slides: (report?.slides || []).slice(0, 30).map(s => ({
+      n: s.index + 1, title: String(s.title || '').slice(0, 100),
+      elapsedSec: s.elapsedSec, wpm: s.wpm, fillers: s.fillers, durationStatus: s.durationStatus,
+      transcript: String(s.transcript || '').slice(0, 1200)
+    }))
+  };
+  return geminiJson(`Tu es un coach de prise de parole en public exigeant et bienveillant pour des présentations exécutives.
+Analyse cette répétition orale (mesures réelles et transcription par slide) pour le public « ${audience} », objectif « ${objective} », ton « ${tone} ».
+Règles strictes :
+- Appuie-toi UNIQUEMENT sur les mesures et la transcription fournies. N'invente AUCUNE mesure, chiffre, durée ou citation absent des données.
+- Conseils concrets et immédiatement applicables (rythme, pauses, articulation, accroche, transitions, clôture).
+- Français impeccable, concis, sans emoji.
+Renvoie uniquement ce JSON :
+{"summary":"Synthèse directe en 2 phrases max.","delivery":["1 à 3 conseils voix/rythme/pauses."],"structure":["1 à 3 conseils clarté/transitions."],"slideNotes":[{"slide":1,"advice":"Conseil ciblé (3 slides max)."}]}
+Données de répétition : ${JSON.stringify(payload)}`, { temperature: 0.4, fetchImpl, signal });
+}
