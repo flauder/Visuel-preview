@@ -52,7 +52,7 @@ test('Compte rendu : mesures exactes, statuts et slide non répétée', () => {
 
 test('Compte rendu : aucun chiffre inventé dans les points forts et axes', () => {
   const report = buildCoachReport({ slides, segments: [{ rawSec: 30, transcripts: [words(70)], visited: true }] });
-  const allowed = new Set(['1', '2', '3', '15', '30', '45', '55', '70', '110', '125', '140', '155', '165', '100']);
+  const allowed = new Set(['1', '2', '3', '5', '15', '30', '45', '55', '70', '110', '125', '140', '155', '165', '100']);
   for (const s of [...report.strengths, ...report.improvements]) {
     for (const n of s.match(/\d+/g) || []) assert.ok(allowed.has(n) || report.slides.some(x => String(x.score) === n), `chiffre ${n} dans « ${s} »`);
   }
@@ -89,4 +89,25 @@ test('Validation des conseils Gemini', () => {
   assert.equal(v.summary.length, 420);
   assert.equal(v.delivery.length, 4);
   assert.deepEqual(v.slideNotes, [{ slide: 2, advice: 'ok' }]);
+});
+
+test('Repères de durée selon le type de slide', () => {
+  const r = buildCoachReport({
+    slides: [{ title: 'Couv', kind: 'cover' }, { title: 'Contenu', kind: 'photo' }, { title: 'Fin', kind: 'closing' }],
+    segments: [
+      { rawSec: 10, transcripts: [words(20)], visited: true },
+      { rawSec: 10, transcripts: [words(20)], visited: true },
+      { rawSec: 40, transcripts: [words(80)], visited: true }
+    ]
+  });
+  assert.equal(r.slides[0].durationStatus, 'ok');
+  assert.equal(r.slides[1].durationStatus, 'short');
+  assert.equal(r.slides[2].durationStatus, 'long');
+});
+
+test('Mots de remplissage : jamais « prise de parole très propre », avertissement de captation', () => {
+  const r = buildCoachReport({ slides, segments: [{ rawSec: 30, transcripts: [words(70)], visited: true }] });
+  const all = [...r.strengths, ...r.improvements].join(' ');
+  assert.ok(!/très propre/.test(all));
+  assert.ok(formatReportText(r).includes('pas toujours captées'));
 });

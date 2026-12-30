@@ -47,8 +47,8 @@ export function analyzePitch(transcript, elapsedSec) {
     if (elapsedSec > 55) tips.push(`Slide longue (${Math.round(elapsedSec)} s) : visez 30 à 45 secondes par page.`);
     else if (elapsedSec >= 15) tips.push(`Durée maîtrisée (${Math.round(elapsedSec)} s) pour cette slide.`);
 
-    if (fillers === 0) tips.push('Aucun tic de langage détecté : prise de parole très propre.');
-    else tips.push(`${fillers} tic(s) de langage détecté(s) (${[...new Set(matches)].slice(0, 3).join(', ')}) : remplacez-les par une pause silencieuse.`);
+    if (fillers === 0) tips.push('Aucun mot de remplissage détecté (les « euh » brefs ne sont pas toujours captés par le micro).');
+    else tips.push(`${fillers} mot(s) de remplissage détecté(s) (${[...new Set(matches)].slice(0, 3).join(', ')}) : remplacez-les par une pause silencieuse.`);
   }
 
   let score = 100;

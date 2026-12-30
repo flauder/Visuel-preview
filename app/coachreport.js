@@ -3,7 +3,7 @@
  * canUseGemini est passé en paramètre depuis app/main.js (ne duplique pas localAnalysisOnly).
  */
 import { FILLERS } from './coach.js';
-import { formatDuration, computeScoreProgression, formatReportText } from './engine/coachreport.js';
+import { formatDuration, computeScoreProgression, formatReportText, FILLER_CAPTURE_NOTE } from './engine/coachreport.js';
 import { loadScript, slugify } from './exports.js';
 
 export const COACH_HISTORY_KEY = 'studio.coachHistory';
@@ -206,7 +206,7 @@ export function renderCoachReport(report, history = [], { canUseGemini = false }
   $('cr-fillers').textContent = String(report.totalFillers);
   $('cr-kpi-fillers-box').className = 'cr-kpi' + (report.totalWords === 0 ? '' : report.totalFillers === 0 ? ' is-ok' : report.totalFillers > 3 ? ' is-warn' : '');
   $('cr-fillers-note').textContent = report.totalFillers === 0
-    ? (report.totalWords > 0 ? 'Prise de parole très propre' : 'Aucun tic mesuré')
+    ? (report.totalWords > 0 ? 'Aucun détecté (hésitations brèves possibles)' : 'Aucune parole transcrite')
     : `Principal : « ${report.fillerSummary[0]?.term || ''} » (${report.fillerSummary[0]?.count || 0}×)`;
 
   $('cr-strengths').innerHTML = (report.strengths || []).map(t => `<li>${esc(t)}</li>`).join('');
@@ -228,8 +228,9 @@ export function renderCoachReport(report, history = [], { canUseGemini = false }
   }).join('');
 
   $('cr-fillers-count').textContent = `${report.totalFillers} au total`;
+  if ($('cr-fillers-caveat')) $('cr-fillers-caveat').textContent = FILLER_CAPTURE_NOTE;
   $('cr-fillers-detail').innerHTML = !report.fillerSummary?.length
-    ? `<p class="p-muted">${report.totalWords > 0 ? 'Aucun tic de langage détecté sur l’ensemble de la répétition.' : 'Aucun tic de langage mesuré (aucune parole transcrite).'}</p>`
+    ? `<p class="p-muted">${report.totalWords > 0 ? 'Aucun mot de remplissage détecté sur l’ensemble de la répétition.' : 'Aucun mot de remplissage mesuré (aucune parole transcrite).'}</p>`
     : `<ul class="cr-filler-list">${report.fillerSummary.map(f => `<li><strong class="cr-filler-term">« ${esc(f.term)} »</strong><span class="cr-filler-slides">Slide${f.slides.length > 1 ? 's' : ''} ${f.slides.join(', ')}</span><span class="cr-filler-qty">${f.count}×</span></li>`).join('')}</ul>`;
 
   $('btn-cr-clear-history')?.classList.toggle('hidden', history.length === 0);
@@ -258,7 +259,7 @@ export function renderCoachReport(report, history = [], { canUseGemini = false }
   $('cr-transcripts').innerHTML = (report.slides || []).map(s => `<div class="cr-tr-item">
     <div class="cr-tr-head">
       <strong><span class="cr-snum">${String(s.index + 1).padStart(2, '0')}</span> ${esc(s.title)}</strong>
-      <span class="meta-count">${esc(formatDuration(s.elapsedSec))}${s.words > 0 ? ` · ${s.words} mot${s.words > 1 ? 's' : ''} · ${s.wpm} mots/min` : ''}${s.fillers > 0 ? ` · ${s.fillers} tic${s.fillers > 1 ? 's' : ''}` : ''}</span>
+      <span class="meta-count">${esc(formatDuration(s.elapsedSec))}${s.words > 0 ? ` · ${s.words} mot${s.words > 1 ? 's' : ''} · ${s.wpm} mots/min` : ''}${s.fillers > 0 ? ` · ${s.fillers} remplissage${s.fillers > 1 ? 's' : ''}` : ''}</span>
     </div>
     <p class="cr-tr-text${s.transcript ? '' : ' is-empty'}">${s.transcript ? highlightFillersHtml(s.transcript) : 'Aucune parole enregistrée sur cette slide.'}</p>
   </div>`).join('');
@@ -330,7 +331,7 @@ export async function exportCoachReportPdf(report, { history = [], geminiAdvice 
     { l: 'SCORE GLOBAL', v: report.globalScore !== null ? `${report.globalScore} / 100` : '-', s: prog.label },
     { l: 'DURÉE TOTALE', v: formatDuration(report.totalSec), s: `${report.visitedSlides}/${report.totalSlides} slides` },
     { l: 'DÉBIT MOYEN', v: report.avgWpm !== null ? `${report.avgWpm} m/min` : '-', s: `${report.totalWords} mots` },
-    { l: 'TICS DE LANGAGE', v: String(report.totalFillers), s: report.fillerSummary[0] ? `"${report.fillerSummary[0].term}" x${report.fillerSummary[0].count}` : 'Aucun' }
+    { l: 'REMPLISSAGE', v: String(report.totalFillers), s: report.fillerSummary[0] ? `"${report.fillerSummary[0].term}" x${report.fillerSummary[0].count}` : 'Aucun' }
   ].forEach((k, i) => {
     const x = M + i * boxW;
     if (i > 0) { pdf.setDrawColor(...LINE); pdf.line(x, y, x, y + boxH); }
@@ -369,10 +370,11 @@ export async function exportCoachReportPdf(report, { history = [], geminiAdvice 
     y += rh;
   }
 
-  sectionHeading('Tics de langage détectés');
+  sectionHeading('Mots de remplissage détectés');
+  { pdf.setFont('helvetica', 'italic'); pdf.setFontSize(8.5); pdf.setTextColor(...MUTED); const nl = pdf.splitTextToSize(pdfSafe(FILLER_CAPTURE_NOTE), CW); ensureSpace(nl.length * 4.2 + 2); pdf.text(nl, M, y); y += nl.length * 4.2 + 2; }
   if (!report.fillerSummary?.length) {
     ensureSpace(8); pdf.setFont('helvetica', 'normal'); pdf.setFontSize(9.5); pdf.setTextColor(...SOFT);
-    pdf.text(pdfSafe('Aucun tic de langage détecté sur cet essai.'), M, y); y += 6;
+    pdf.text(pdfSafe('Aucun mot de remplissage détecté sur cet essai.'), M, y); y += 6;
   } else {
     writeList(report.fillerSummary.map(f => `"${f.term}" : ${f.count} fois (slide${f.slides.length > 1 ? 's' : ''} ${f.slides.join(', ')})`));
   }

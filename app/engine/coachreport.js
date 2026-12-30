@@ -4,6 +4,12 @@
 import { analyzePitch, extractFillers } from '../coach.js';
 
 export const SLIDE_DURATION_MIN = 15;
+export const FILLER_CAPTURE_NOTE = 'Les hésitations brèves (« euh ») ne sont pas toujours captées par la reconnaissance vocale du navigateur : ce compteur peut sous-estimer.';
+/* Repères de durée selon le type de slide : une couverture ou une clôture se dit en quelques secondes. */
+const SHORT_KINDS = new Set(['cover', 'closing', 'quote', 'typo']);
+export function durationBoundsFor(kind) {
+  return SHORT_KINDS.has(kind) ? { min: 5, max: 30 } : { min: SLIDE_DURATION_MIN, max: SLIDE_DURATION_MAX };
+}
 export const SLIDE_DURATION_MAX = 55;
 export const WPM_MIN = 110;
 export const WPM_MAX = 165;
@@ -49,14 +55,14 @@ function buildStrengths(report) {
     out.push(`Débit moyen maîtrisé (${avgWpm} mots/min), facile à suivre pour votre auditoire.`);
   }
   if (totalFillers === 0) {
-    out.push(`Aucun tic de langage détecté sur les ${totalWords} mots prononcés : prise de parole très propre.`);
+    out.push(`Aucun mot de remplissage détecté (« du coup », « en fait »…) sur les ${totalWords} mots transcrits.`);
   } else if (totalFillers / Math.max(1, totalWords) <= 0.015) {
-    out.push(`Tics de langage très rares (${totalFillers} seulement pour ${totalWords} mots prononcés).`);
+    out.push(`Mots de remplissage rares (${totalFillers} détecté${totalFillers > 1 ? 's' : ''} pour ${totalWords} mots transcrits).`);
   }
   if (visitedSlides > 0 && longDur.length === 0 && shortDur.length === 0) {
     const secs = visited.map(s => s.elapsedSec);
     out.push(visitedSlides === 1
-      ? `Durée maîtrisée sur la slide répétée (${formatDuration(secs[0])}, cible ${SLIDE_DURATION_MIN}–${SLIDE_DURATION_MAX} s).`
+      ? `Durée maîtrisée sur la slide répétée (${formatDuration(secs[0])}, repère ${visited[0].minSec}–${visited[0].maxSec} s).`
       : `Durée équilibrée sur les ${visitedSlides} slides répétées (de ${formatDuration(Math.min(...secs))} à ${formatDuration(Math.max(...secs))} par page).`);
   } else if (okDur.length >= 1) {
     out.push(`Durée bien dosée sur ${okDur.length} slide${okDur.length > 1 ? 's' : ''} sur ${visitedSlides} : ${okDur.slice(0, 3).map(s => `slide ${s.index + 1} (${formatDuration(s.elapsedSec)})`).join(', ')}.`);
@@ -74,7 +80,7 @@ function buildStrengths(report) {
   if (totalFillers > 0) {
     const cleanSlides = spoken.filter(s => s.fillers === 0);
     if (cleanSlides.length >= 1) {
-      out.push(`Aucun tic de langage sur ${cleanSlides.length} slide${cleanSlides.length > 1 ? 's' : ''} (${slideListLabel(cleanSlides)}).`);
+      out.push(`Aucun mot de remplissage détecté sur ${cleanSlides.length} slide${cleanSlides.length > 1 ? 's' : ''} (${slideListLabel(cleanSlides)}).`);
     }
   }
   if (!out.length) {
@@ -88,7 +94,7 @@ function buildImprovements(report) {
   if (totalWords === 0) {
     return [totalSec > 0
       ? `Vérifier le microphone : ${formatDuration(totalSec)} chronométrées mais aucun mot transcrit.`
-      : 'Présentez au moins une slide à voix haute pour mesurer votre débit et détecter vos tics de langage.'];
+      : 'Présentez au moins une slide à voix haute pour mesurer votre débit et détecter vos mots de remplissage.'];
   }
   const out = [];
   const spoken = slides.filter(s => s.words > 0);
@@ -105,11 +111,11 @@ function buildImprovements(report) {
     const terms = fillerSummary.slice(0, 3).map(f => `« ${f.term} » ×${f.count}`).join(', ');
     const where = spoken.filter(s => s.fillers > 0).sort((a, b) => b.fillers - a.fillers || a.index - b.index)
       .slice(0, 3).map(s => `slide ${s.index + 1} (${s.fillers})`).join(', ');
-    out.push(`Réduire les ${totalFillers} tic${totalFillers > 1 ? 's' : ''} de langage (${terms}), concentrés sur ${where} : remplacez-les par une pause silencieuse.`);
+    out.push(`Réduire les ${totalFillers} mot${totalFillers > 1 ? 's' : ''} de remplissage (${terms}), concentrés sur ${where} : remplacez-les par une pause silencieuse.`);
   }
   if (longSlides.length > 0) {
     const list = longSlides.slice(0, 3).map(s => `slide ${s.index + 1} (${formatDuration(s.elapsedSec)})`).join(', ');
-    out.push(`Raccourcir ${longSlides.length > 1 ? `les ${longSlides.length} slides trop longues` : 'la slide trop longue'} (> ${SLIDE_DURATION_MAX} s) : ${list}. Visez 30 à 45 s par page.`);
+    out.push(`Raccourcir ${longSlides.length > 1 ? `les ${longSlides.length} slides trop longues` : 'la slide trop longue'} (au-delà du repère de leur type) : ${list}. Visez 30 à 45 s pour une slide de contenu, moins de 30 s pour une couverture ou une clôture.`);
   }
   if (avgWpm !== null && avgWpm > WPM_MAX) {
     out.push(`Ralentir le débit moyen (${avgWpm} mots/min, cible ${WPM_IDEAL_MIN}–${WPM_IDEAL_MAX}) en marquant un temps d’arrêt après chaque idée clé.`);
@@ -122,7 +128,7 @@ function buildImprovements(report) {
     out.push(`Dynamiser ${slowSlides.length > 1 ? `les ${slowSlides.length} slides lentes` : 'la slide lente'} (< ${WPM_MIN} mots/min) : ${slowSlides.slice(0, 3).map(s => `slide ${s.index + 1} (${s.wpm} mots/min)`).join(', ')}.`);
   }
   if (shortSlides.length > 0) {
-    out.push(`Développer ${shortSlides.length > 1 ? `les ${shortSlides.length} slides trop courtes` : 'la slide trop courte'} (< ${SLIDE_DURATION_MIN} s) : ${shortSlides.slice(0, 3).map(s => `slide ${s.index + 1} (${formatDuration(s.elapsedSec)})`).join(', ')}.`);
+    out.push(`Développer ${shortSlides.length > 1 ? `les ${shortSlides.length} slides trop courtes` : 'la slide trop courte'} (sous le repère de leur type) : ${shortSlides.slice(0, 3).map(s => `slide ${s.index + 1} (${formatDuration(s.elapsedSec)})`).join(', ')}.`);
   }
   if (skippedSlides.length > 0) {
     out.push(`Répéter ${skippedSlides.length > 1 ? `les ${skippedSlides.length} slides non abordées` : 'la slide non abordée'} (${slideListLabel(skippedSlides)}) pour vérifier la durée complète.`);
@@ -135,8 +141,8 @@ function buildImprovements(report) {
   }
   if (out.length < 3 && spoken.length >= 2) {
     const longest = spoken.slice().sort((a, b) => b.elapsedSec - a.elapsedSec)[0];
-    if (longest && longest.elapsedSec > 45 && longest.elapsedSec <= SLIDE_DURATION_MAX) {
-      out.push(`Surveiller la durée de la slide ${longest.index + 1} (${formatDuration(longest.elapsedSec)}), proche du seuil des ${SLIDE_DURATION_MAX} s.`);
+    if (longest && longest.elapsedSec > longest.maxSec - 10 && longest.elapsedSec <= longest.maxSec) {
+      out.push(`Surveiller la durée de la slide ${longest.index + 1} (${formatDuration(longest.elapsedSec)}), proche du repère de ${longest.maxSec} s.`);
     }
   }
   if (!out.length) {
@@ -176,11 +182,12 @@ export function buildCoachReport({ slides = [], segments = [], projectTitle = ''
       fillerMap.set(term, cur);
     }
 
+    const bounds = durationBoundsFor(s?.kind);
     let durationStatus = 'ok';
     let durationLabel = 'Maîtrisée';
     if (!visited) { durationStatus = 'skipped'; durationLabel = 'Non répétée'; }
-    else if (elapsedSec > SLIDE_DURATION_MAX) { durationStatus = 'long'; durationLabel = `Trop longue (> ${SLIDE_DURATION_MAX} s)`; }
-    else if (elapsedSec < SLIDE_DURATION_MIN) { durationStatus = 'short'; durationLabel = `Trop courte (< ${SLIDE_DURATION_MIN} s)`; }
+    else if (elapsedSec > bounds.max) { durationStatus = 'long'; durationLabel = `Trop longue (> ${bounds.max} s)`; }
+    else if (elapsedSec < bounds.min) { durationStatus = 'short'; durationLabel = `Trop courte (< ${bounds.min} s)`; }
 
     let wpmStatus = 'none';
     let wpmLabel = '—';
@@ -194,7 +201,7 @@ export function buildCoachReport({ slides = [], segments = [], projectTitle = ''
       index,
       title: String(s?.title || '').replace(/\s*\n\s*/g, ' ').replace(/\s+/g, ' ').trim() || `Slide ${index + 1}`,
       elapsedSec, words: wordsCount, wpm, fillers: extracted.total, fillerCounts: extracted.counts,
-      score, durationStatus, durationLabel, wpmStatus, wpmLabel, transcript, visited
+      score, durationStatus, durationLabel, minSec: bounds.min, maxSec: bounds.max, wpmStatus, wpmLabel, transcript, visited
     };
   });
 
@@ -243,17 +250,17 @@ export function formatReportText(report, { progression = null, geminiAdvice = nu
     `- Score global : ${report.globalScore !== null ? `${report.globalScore} / 100` : '—'}${progression?.label ? ` (${progression.label})` : ''}`,
     `- Durée totale : ${formatDuration(report.totalSec)} (${report.visitedSlides} / ${report.totalSlides} slides répétées)`,
     `- Débit moyen : ${report.avgWpm !== null ? `${report.avgWpm} mots/min` : '—'} (${report.totalWords} mots)`,
-    `- Tics de langage : ${report.totalFillers}`, '',
+    `- Mots de remplissage détectés : ${report.totalFillers}`, `  (${FILLER_CAPTURE_NOTE})`, '',
     'POINTS FORTS', ...(report.strengths || []).map((t, i) => `${i + 1}. ${t}`), '',
     'AXES D’AMÉLIORATION', ...(report.improvements || []).map((t, i) => `${i + 1}. ${t}`), '',
     'DÉTAIL PAR SLIDE',
     ...(report.slides || []).map(s => {
       const fl = s.fillers > 0 ? `${s.fillers} (${Object.entries(s.fillerCounts || {}).map(([k, v]) => `${k} ×${v}`).join(', ')})` : '0';
-      return `- Slide ${String(s.index + 1).padStart(2, '0')} — ${s.title} : ${formatDuration(s.elapsedSec)} [${s.durationLabel}] · Débit ${s.wpm !== null ? `${s.wpm} mots/min` : '—'} · Tics ${fl} · Score ${s.score !== null ? `${s.score}/100` : '—'}`;
+      return `- Slide ${String(s.index + 1).padStart(2, '0')} — ${s.title} : ${formatDuration(s.elapsedSec)} [${s.durationLabel}] · Débit ${s.wpm !== null ? `${s.wpm} mots/min` : '—'} · Remplissage ${fl} · Score ${s.score !== null ? `${s.score}/100` : '—'}`;
     })
   ];
   if (report.fillerSummary?.length) {
-    lines.push('', 'TICS DE LANGAGE DÉTECTÉS', ...report.fillerSummary.map(f => `- « ${f.term} » : ${f.count}× (slide${f.slides.length > 1 ? 's' : ''} ${f.slides.join(', ')})`));
+    lines.push('', 'MOTS DE REMPLISSAGE DÉTECTÉS', ...report.fillerSummary.map(f => `- « ${f.term} » : ${f.count}× (slide${f.slides.length > 1 ? 's' : ''} ${f.slides.join(', ')})`));
   }
   if (geminiAdvice) {
     lines.push('', 'CONSEILS DÉTAILLÉS (GEMINI)');
