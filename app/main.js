@@ -14,7 +14,9 @@ import { exportPdf, exportPptx, exportPng, exportJson } from './exports.js';
 import { fitProjectFile, checkProjectFileSize, PROJECT_FORMAT } from './engine/projectfile.js';
 import { saveProjectState, loadProjectState, compressImageDataUrl, resolvePendingImages, clearProjectState } from './storage.js';
 import { normalizeSlide, normalizeDiagnostic, normalizeDeckPayload, normalizeProject, normalizePalette, safeJsonParse, MAX_IMPORTED_SLIDES, VALID_KINDS } from './engine/normalize.js';
-import { applyToAllDirections, syncTextAcross, contentSnapshot, contentDiff } from './engine/dirsync.js';
+import { applyToAllDirections, syncTextAcross, contentSnapshot, contentDiff, CONTENT_FIELDS } from './engine/dirsync.js';
+import { blankSlideOf } from './engine/slideoptim.js';
+import { initOptimUI } from './optimui.js';
 import { checkImageLimits, checkDataUrlLimits, MAX_IMAGE_BYTES } from './engine/imgheader.js';
 import { preloadLexicon, hashSlideText, getLexicon } from './engine/semantic.js';
 import { initImports, prepareAnalysis, withDataSlides, placePhotos, renderGallery, renderSourceList, resetImports } from './importui.js';
@@ -392,6 +394,7 @@ async function retryPendingImages() {
 }
 
 function saveLocal(immediate = false) {
+  try { optimUI?.refresh(); } catch { /* initialisation en cours */ }
   // Remise à zéro en cours : aucune écriture ne doit faire réapparaître l'ancien projet
   if (resetting) return;
   markUserMutated();
@@ -1291,6 +1294,7 @@ async function renderStudio(rebuildThumbs = false) {
   }
   renderGallery();
   busyChanged();
+  try { optimUI?.refresh(); } catch { /* initialisation en cours */ }
 }
 
 let railRefreshPending = false;
@@ -4500,8 +4504,8 @@ bindHoverPreview('concept-cards', '.concept-card', 'proposition', 'cidx');
 
 // ---- Rail : réordonner, ajouter, dupliquer, supprimer (les trois directions, limite commune de pages)
 const RAIL_LABELS = { move: 'déplacement de slide', insert: 'nouvelle slide', duplicate: 'duplication de slide', delete: 'suppression de slide' };
-function blankSlide() {
-  return { kind: 'typo', title: 'Nouvelle slide', caption: '', visualMetaphor: '', imagePrompt: STYLE_PROMPTS[state.imageStyle] || '', image: '' };
+function blankSlide(kind = 'typo') {
+  return blankSlideOf(kind, { imagePrompt: STYLE_PROMPTS[state.imageStyle] || '' });
 }
 function copyThumbPixels(from, to) {
   const a = from?.querySelector('canvas');
@@ -4527,7 +4531,7 @@ async function railApply(op) {
   directEdit?.reset();
   pushUndo(RAIL_LABELS[op.type]);
   const at = op.type === 'insert' ? Math.max(0, Math.min(n, op.at)) : 0;
-  const dirOp = op.type === 'insert' ? { type: 'insert', at, slide: blankSlide() } : op;
+  const dirOp = op.type === 'insert' ? { type: 'insert', at, slide: blankSlide(op.kind || 'typo') } : op;
   if (!structuralEditAll(dirOp)) { dropUndo(); return false; }
   bumpDeckVersion();
   // Rail mis à jour en place (aucune miniature détruite puis recréée) ; numéros et rendus suivent en arrière-plan
@@ -4564,8 +4568,11 @@ async function railApply(op) {
       : op.type === 'duplicate' ? `Slide ${op.index + 1} dupliquée${dirs}.`
         : `Slide ${op.index + 1} supprimée${dirs}.`;
   showUndoToast(msg);
-  // Nouvelle slide : son titre est aussitôt modifiable sur la slide
-  if (op.type === 'insert') directEdit?.start('title');
+  // Nouvelle slide : son titre est aussitôt modifiable sur la slide, et sa forme se choisit en un clic à côté
+  if (op.type === 'insert') {
+    directEdit?.start('title');
+    if (!op.kind) try { optimUI?.showStrip(at); } catch { /* initialisation en cours */ }
+  }
   return true;
 }
 
@@ -4627,6 +4634,80 @@ railOps = initRailOps({
   apply: op => railApply(op)
 });
 
+/* ---- Optimisation : slide affichée, tout le support, insertion par forme ---- */
+async function applyOptimization(idx, g, { noUndo = false, quiet = false } = {}) {
+  const s = state.slides[idx];
+  if (!s || !g?.patch) return false;
+  const extra = g.newSlides?.length || 0;
+  if (extra && state.slides.length + extra > MAX_DECK_SLIDES) { setStatus('stage3-status', deckLimitMessage(), 'err'); return false; }
+  directEdit?.reset();
+  if (!noUndo) pushUndo('optimisation de slide');
+  const prevTitle = s.title;
+  const contentPatch = {};
+  for (const k of Object.keys(g.patch)) if (CONTENT_FIELDS.includes(k)) contentPatch[k] = g.patch[k];
+  Object.assign(s, g.patch);
+  if (Object.keys(contentPatch).length) syncTextToDirections(idx, contentPatch, prevTitle);
+  let at = idx + 1;
+  for (const ns of g.newSlides || []) {
+    structuralEditAll({ type: 'insert', at, slide: { ...blankSlide(ns.kind || 'typo'), ...ns } });
+    $('thumbs').insertBefore(makeThumbButton(), $('thumbs').children[at] || null);
+    at++;
+  }
+  if (extra) bumpDeckVersion();
+  if (!quiet) {
+    await renderStudio(false);
+    queueThumbs(extra ? null : [idx]);
+    if (extra) requestDirectionCardsRefresh();
+    saveLocal();
+    showUndoToast(`Slide ${idx + 1} : ${g.label.charAt(0).toLowerCase()}${g.label.slice(1)}${extra ? ` (+ ${extra} slide${extra > 1 ? 's' : ''})` : ''}.`);
+  }
+  return true;
+}
+async function applyAuditFixes(list) {
+  const todo = list.filter(x => x.fix).sort((a, b) => b.index - a.index);
+  if (!todo.length) return;
+  pushUndo(todo.length > 1 ? 'corrections du support' : 'correction du support');
+  let done = 0;
+  for (const it of todo) {
+    const s = state.slides[it.index];
+    if (!s) continue;
+    if (it.fix.suggestion) { if (await applyOptimization(it.index, it.fix.suggestion, { noUndo: true, quiet: true })) done++; }
+    else if (it.fix.kind && s.kind !== it.fix.kind) { s.kind = it.fix.kind; done++; }
+  }
+  bumpDeckVersion();
+  await renderStudio(true);
+  queueThumbs();
+  requestDirectionCardsRefresh();
+  saveLocal();
+  showUndoToast(done > 1 ? `${done} corrections appliquées au support.` : 'Correction appliquée.');
+}
+const OPTIM_PREVIEW_SCALE = 0.25; // aperçus du panneau « Optimiser » (plus petits que les miniatures du rail)
+const optimUI = initOptimUI({
+  getSlides: () => state.slides,
+  getActive: () => state.active,
+  isActive: () => state.step === 3 && state.slides.length > 0,
+  renderSmall: (cv, slide, i, total) => renderSlideToCanvas(cv, slide, i, total, { ...meta(), scale: OPTIM_PREVIEW_SCALE }),
+  preview: slide => paintMain(slide || state.slides[state.active], state.active, state.slides.length, meta()),
+  applySuggestion: (i, g) => applyOptimization(i, g),
+  applyMany: list => applyAuditFixes(list),
+  insert: (at, kind) => (kind === 'duplicate' ? railApply({ type: 'duplicate', index: Math.max(0, at - 1) }) : railApply({ type: 'insert', at, kind })),
+  goTo: i => { if (state.slides[i]) { state.active = i; hidePhotoPicker(); renderStudio(false); } },
+  retype: async (i, kind) => {
+    // Forme choisie juste après l'ajout : la slide vide prend la nouvelle forme, le titre déjà tapé est gardé
+    const s = state.slides[i];
+    if (!s || s.kind === kind) return;
+    directEdit?.commit?.();
+    const fresh = blankSlide(kind);
+    const typed = s.title && !/^(nouvelle slide|votre chiffre clé|votre graphique|les points clés|les étapes|citation|avant \/ après)$/i.test(String(s.title).trim());
+    Object.assign(s, { ...fresh, title: typed ? s.title : fresh.title, caption: s.caption || '' });
+    syncTextToDirections(i, { title: s.title, caption: s.caption, leftCol: s.leftCol, rightCol: s.rightCol, pillars: s.pillars, quote: s.quote, chartData: s.chartData });
+    await renderStudio(false);
+    queueThumbs([i]);
+    saveLocal();
+    if (!typed) directEdit?.start('title');
+  }
+});
+
 present = initPresent({
   state,
   meta: () => meta(),
@@ -4654,6 +4735,9 @@ function paletteCommands() {
   const r = undoHistory.peekRedo();
   const cmds = [
     { id: 'slide-new', group: 'Slide', label: 'Nouvelle slide après celle-ci', icon: 'plus', keywords: ['ajouter', 'page', 'inserer'], run: () => railApply({ type: 'insert', at: i + 1 }) },
+    { id: 'slide-optimize', group: 'Slide', label: 'Optimiser cette slide', icon: 'sparkles', shortcut: 'Alt O', keywords: ['ameliorer', 'alleger', 'raccourcir', 'clarifier', 'optimiser'], run: () => optimUI.openOptim() },
+    { id: 'deck-audit', group: 'Support', label: 'Contrôler tout le support', icon: 'shield-check', keywords: ['verifier', 'audit', 'optimiser', 'deck', 'presentation'], run: () => optimUI.openAudit() },
+    { id: 'slide-new-kind', group: 'Slide', label: 'Nouvelle slide : choisir la forme', icon: 'plus', shortcut: 'Alt N', keywords: ['ajouter', 'inserer', 'chiffres', 'citation', 'graphique', 'piliers', 'etapes'], run: () => optimUI.openPicker(i + 1, document.querySelectorAll('#thumbs .thumb')[i]?.getBoundingClientRect()) },
     { id: 'slide-dup', group: 'Slide', label: 'Dupliquer la slide', icon: 'copy', shortcut: 'Ctrl D', keywords: ['copier', 'cloner', 'page'], disabled: n >= MAX_DECK_SLIDES, run: () => railApply({ type: 'duplicate', index: i }) },
     { id: 'slide-del', group: 'Slide', label: 'Supprimer la slide', icon: 'trash', shortcut: 'Suppr', keywords: ['effacer', 'retirer', 'page'], disabled: n <= 1, run: () => railApply({ type: 'delete', index: i }) },
     { id: 'image-redo', group: 'Slide', label: 'Refaire l’image', icon: 'refresh-cw', keywords: ['nouvelle image', 'photo', 'visuel', 'regenerer'], disabled: NON_IMAGE_KINDS.includes(s.kind), run: () => regenerateSlideImage('') },

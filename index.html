@@ -247,7 +247,7 @@
 
     <div class="studio-body">
       <aside class="rail" aria-label="Pages du support">
-        <div class="rail-head"><span>Pages</span><span id="rail-count" class="meta-count"></span></div>
+        <div class="rail-head"><span>Pages</span><span id="rail-count" class="meta-count"></span><button type="button" class="rail-audit" id="btn-deck-audit" data-icon="shield-check" title="Contrôle de tout le support">Contrôle<span class="opt-badge" id="audit-badge"></span></button></div>
         <div class="thumbs" id="thumbs"></div>
         <button type="button" class="rail-add" id="btn-rail-add" data-icon="plus" title="Ajouter une slide à la fin">Nouvelle slide</button>
       </aside>
@@ -287,7 +287,11 @@
             <button type="button" class="btn btn-icon" id="btn-prev" data-icon="chevron-left" aria-label="Slide précédente" title="Slide précédente (flèche gauche)"></button>
             <strong id="slide-counter" class="counter-txt">1 / 6</strong>
             <button type="button" class="btn btn-icon" id="btn-next" data-icon="chevron-right" aria-label="Slide suivante" title="Slide suivante (flèche droite)"></button>
+            <button type="button" class="btn btn-quiet btn-sm btn-optimize" id="btn-optimize" data-icon="sparkles" aria-keyshortcuts="Alt+O">Optimiser<span class="opt-badge" id="optimize-badge"></span></button>
           </div>
+          <div id="optim-panel" class="op-panel hidden" role="dialog" aria-label="Optimiser la slide"></div>
+          <div id="audit-panel" class="op-panel au-panel hidden" role="dialog" aria-label="Contrôle du support"></div>
+          <div id="insert-picker" class="insert-picker hidden" role="menu" aria-label="Ajouter une slide"></div>
           <p id="slide-why" class="why-box"></p>
           <div id="stage3-status" class="status-banner hidden" role="status" aria-live="polite"></div>
         </div>
