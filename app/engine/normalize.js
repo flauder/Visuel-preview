@@ -5,7 +5,8 @@ import { checkDataUrlLimits } from './imgheader.js';
 export const VALID_KINDS = new Set([
   'cover', 'photo', 'photo-round', 'typo', 'split', 'metrics',
   'radar', 'bar', 'line', 'donut',
-  'cycle', 'timeline', 'pillars', 'quote', 'infographic', 'closing'
+  'cycle', 'timeline', 'pillars', 'quote', 'infographic', 'closing',
+  'dots', 'dial', 'units'
 ]);
 
 export const MAX_GENERATED_SLIDES = 15;

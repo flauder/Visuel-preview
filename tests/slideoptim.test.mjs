@@ -20,9 +20,15 @@ test('Texte dense : première phrase gardée, la suite sur une nouvelle slide', 
   assert.match(moved, /premiers retours terrain/);
 });
 
-test('Comparaison chiffrée → avant / après, avec les chiffres du texte seulement', () => {
-  const g = optimizeSlide({ kind: 'photo', title: 'Le délai', caption: 'Nous passons de 45 minutes à 12 minutes.' }, { index: 1, total: 5 }).find(x => x.id === 'to-split');
-  assert.deepEqual([g.patch.kind, g.patch.leftCol, g.patch.rightCol], ['split', '45 minutes | Avant', '12 minutes | Après']);
+test('Durées comparées → cadran ; part → points sur 100 ; avant/après chiffré → carrés (chiffres du texte seulement)', () => {
+  const d = optimizeSlide({ kind: 'photo', title: 'Le délai', caption: 'Nous passons de 45 minutes à 12 minutes.' }, { index: 1, total: 5 }).find(x => x.id === 'to-dial');
+  assert.deepEqual([d.patch.kind, d.patch.leftCol, d.patch.rightCol], ['dial', '45 minutes | Aujourd’hui', '12 minutes | Demain']);
+  const p = optimizeSlide({ kind: 'typo', title: '38 % des leads attendent le lendemain' }, { index: 1, total: 5 }).find(x => x.id === 'to-dots');
+  assert.equal(p.patch.leftCol.split('|')[0].trim(), '38 %');
+  const u = optimizeSlide({ kind: 'photo', title: 'Quatre points de plus', leftCol: '11 % | actuel', rightCol: '15 % | objectif' }, { index: 1, total: 5 }).find(x => x.id === 'to-units');
+  assert.deepEqual([u.patch.leftCol, u.patch.rightCol], ['11 % | actuel', '15 % | objectif']);
+  const sp = optimizeSlide({ kind: 'photo', title: 'Avant et après', caption: 'Avant 4 outils, après 1 seul outil.' }, { index: 1, total: 5 }).find(x => x.id === 'to-split');
+  assert.ok(sp && sp.patch.kind === 'split');
 });
 
 test('Énumération → piliers ; aucune suggestion sur une slide déjà claire', () => {

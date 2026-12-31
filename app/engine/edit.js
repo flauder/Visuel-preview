@@ -159,7 +159,7 @@ export function parseEditCommand(text, ctx = {}) {
 
 /** Valide et nettoie des actions proposées par Gemini. */
 export function sanitizeActions(list, slideCount) {
-  const KINDS = new Set(['photo', 'photo-round', 'typo', 'metrics', 'split', 'cycle', 'timeline', 'pillars', 'quote', 'bar', 'line', 'donut', 'radar', 'closing', 'cover', 'infographic']);
+  const KINDS = new Set(['photo', 'photo-round', 'typo', 'metrics', 'split', 'cycle', 'timeline', 'pillars', 'quote', 'bar', 'line', 'donut', 'radar', 'closing', 'cover', 'infographic', 'dots', 'dial', 'units']);
   const UNIV = new Set(['executif', 'minimaliste', 'magazine', 'cinematique', 'humain', 'marque']);
   const okSlide = v => Number.isInteger(v) && v >= 1 && v <= slideCount;
   const out = [];

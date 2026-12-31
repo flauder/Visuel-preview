@@ -1327,3 +1327,4 @@ html[data-ui="dark"] .cmdk-scope-btn[aria-pressed="true"]{background:var(--accen
 .fs-item:hover,.fs-item:focus-visible{border-color:var(--accent);outline:none}
 .fs-item[aria-pressed="true"]{background:var(--bg-2);border-color:var(--line)}
 @media (prefers-reduced-motion:reduce){.form-strip{animation:none}}
+.thread-box{display:grid;gap:6px;margin:14px 0 10px}.thread-box .p-muted{margin:0;font-size:12.5px}

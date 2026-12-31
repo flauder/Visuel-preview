@@ -52,7 +52,7 @@ const LIST_KINDS = ['pillars', 'timeline', 'cycle'];
 /** Étapes affichées par un cycle (même règle que le moteur : moins de 3 étapes → les 4 étapes par défaut). */
 const cycleStepsOf = s => listOf({ ...s, kind: 'cycle' }).items;
 const QUOTE_KINDS = ['quote', 'infographic'];
-const NON_IMAGE_KINDS = ['cycle', 'pillars', 'timeline', 'split', 'quote', 'infographic', 'typo', 'closing', ...CHART_KINDS];
+const NON_IMAGE_KINDS = ['cycle', 'pillars', 'timeline', 'split', 'quote', 'infographic', 'typo', 'closing', 'dots', 'dial', 'units', ...CHART_KINDS];
 // Barre de commande : ce que la saisie ajoute selon la forme de la slide (texte d'exemple du champ)
 const ADD_NOUNS = { pillars: 'un pilier', timeline: 'une étape', cycle: 'une étape', bar: 'une donnée', line: 'une donnée', donut: 'une donnée', radar: 'une donnée', metrics: 'un chiffre clé', quote: 'une citation', infographic: 'une citation', cover: 'un sous-titre' };
 const $ = id => document.getElementById(id);
@@ -96,6 +96,8 @@ const state = {
   // Paire de polices (titres + texte), taille des titres et graisse : appliquées à tout le support
   fontPair: { id: 'signature', titleScale: 1, weight: 'normal' },
   bgTexture: 'solid',
+  // Fil continu : une ligne traverse toutes les slides du carrousel (panorama)
+  thread: 'off',
   corners: 'sharp',
   titleAlign: 'left',
   imagePreset: 'photo',
@@ -186,6 +188,7 @@ const meta = (slides = state.slides) => ({
   visualStyle: state.visualStyle,
   fontStyle: state.fontStyle,
   bgTexture: state.bgTexture,
+  thread: state.thread === 'on',
   corners: state.corners,
   titleAlign: state.titleAlign,
   brandLogo: state.universeId === 'marque' ? (state.brandLogo || '') : '',
@@ -309,6 +312,7 @@ function syncDesignPills() {
   $('texture-pills')?.querySelectorAll('.shape-pill').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.texture === state.bgTexture)));
   $('corner-pills')?.querySelectorAll('.shape-pill').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.corner === state.corners)));
   $('align-pills')?.querySelectorAll('.shape-pill').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.align === state.titleAlign)));
+  $('thread-pills')?.querySelectorAll('.shape-pill').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.thread === (state.thread === 'on' ? 'on' : 'off'))));
   syncUniverseCards();
 }
 
@@ -2176,7 +2180,7 @@ $('vstyle-pills').addEventListener('click', async e => {
   setStatus('stage3-status', `Habillage graphique : ${lbl}.`, 'ok');
 });
 
-const DESIGN_LABELS = { fontStyle: 'changement de style de titre', bgTexture: 'changement de texture', corners: 'changement des angles', titleAlign: 'changement d’alignement' };
+const DESIGN_LABELS = { thread: 'fil continu', fontStyle: 'changement de style de titre', bgTexture: 'changement de texture', corners: 'changement des angles', titleAlign: 'changement d’alignement' };
 function bindDesignGroup(id, attr, prop) {
   $(id)?.addEventListener('click', async e => {
     const b = e.target.closest('.shape-pill');
@@ -2192,6 +2196,7 @@ bindDesignGroup('font-pills', 'font', 'fontStyle');
 bindDesignGroup('texture-pills', 'texture', 'bgTexture');
 bindDesignGroup('corner-pills', 'corner', 'corners');
 bindDesignGroup('align-pills', 'align', 'titleAlign');
+bindDesignGroup('thread-pills', 'thread', 'thread');
 
 // Free photo art direction preset
 $('preset-pills').addEventListener('click', e => {
@@ -2743,6 +2748,7 @@ function buildProjectFile() {
   visualStyle: state.visualStyle,
   fontStyle: state.fontStyle,
   bgTexture: state.bgTexture,
+  thread: state.thread,
   corners: state.corners,
   titleAlign: state.titleAlign,
   format: state.format,
@@ -2813,6 +2819,7 @@ $('file-json').addEventListener('change', e => {
       state.visualStyle = VISUAL_STYLES.some(v => v.id === d.visualStyle) ? d.visualStyle : 'editorial';
       state.fontStyle = FONT_STYLES.some(x => x.id === d.fontStyle) ? d.fontStyle : 'modern';
       state.bgTexture = BG_TEXTURES.some(x => x.id === d.bgTexture) ? d.bgTexture : 'solid';
+      state.thread = d.thread === 'on' ? 'on' : 'off';
       state.corners = CORNER_STYLES.some(x => x.id === d.corners) ? d.corners : 'balanced';
       state.titleAlign = d.titleAlign === 'center' ? 'center' : 'left';
       state.format = d.format === '16:9' ? '16:9' : '4:5';
@@ -4721,7 +4728,7 @@ syncFormatToggle();
 updateUndoButton();
 
 /* =================== Temps 3 : barre de commande (Ctrl+K) =================== */
-const SHORT_FORMS = { cover: 'Couverture', photo: 'Photo pleine page', 'photo-round': 'Image et texte', typo: 'Typographie', radar: 'Radar', bar: 'Barres', line: 'Courbe', donut: 'Anneau', split: 'Avant / après', metrics: 'Chiffres clés', cycle: 'Cycle', timeline: 'Frise', pillars: 'Piliers', quote: 'Citation', infographic: 'Infographie', closing: 'Clôture' };
+const SHORT_FORMS = { cover: 'Couverture', photo: 'Photo pleine page', 'photo-round': 'Image et texte', typo: 'Typographie', radar: 'Radar', bar: 'Barres', line: 'Courbe', donut: 'Anneau', split: 'Avant / après', metrics: 'Chiffres clés', cycle: 'Cycle', timeline: 'Frise', pillars: 'Piliers', quote: 'Citation', infographic: 'Infographie', closing: 'Clôture', dots: 'Points sur 100', dial: 'Cadran de durées', units: 'Carrés avant / après' };
 const pad2 = n => String(n).padStart(2, '0');
 
 /** Actions du Studio proposées dans la palette (filtrées en tapant) ; `searchOnly` : visibles seulement en tapant. */
@@ -4735,6 +4742,7 @@ function paletteCommands() {
   const r = undoHistory.peekRedo();
   const cmds = [
     { id: 'slide-new', group: 'Slide', label: 'Nouvelle slide après celle-ci', icon: 'plus', keywords: ['ajouter', 'page', 'inserer'], run: () => railApply({ type: 'insert', at: i + 1 }) },
+    { id: 'deck-thread', group: 'Support', label: state.thread === 'on' ? 'Retirer le fil continu entre les slides' : 'Fil continu : une ligne traverse tout le carrousel', icon: 'route', keywords: ['panorama', 'carrousel', 'ligne', 'continu', 'fil'], run: () => document.querySelector(`#thread-pills [data-thread="${state.thread === 'on' ? 'off' : 'on'}"]`)?.click() },
     { id: 'slide-optimize', group: 'Slide', label: 'Optimiser cette slide', icon: 'sparkles', shortcut: 'Alt O', keywords: ['ameliorer', 'alleger', 'raccourcir', 'clarifier', 'optimiser'], run: () => optimUI.openOptim() },
     { id: 'deck-audit', group: 'Support', label: 'Contrôler tout le support', icon: 'shield-check', keywords: ['verifier', 'audit', 'optimiser', 'deck', 'presentation'], run: () => optimUI.openAudit() },
     { id: 'slide-new-kind', group: 'Slide', label: 'Nouvelle slide : choisir la forme', icon: 'plus', shortcut: 'Alt N', keywords: ['ajouter', 'inserer', 'chiffres', 'citation', 'graphique', 'piliers', 'etapes'], run: () => optimUI.openPicker(i + 1, document.querySelectorAll('#thumbs .thumb')[i]?.getBoundingClientRect()) },

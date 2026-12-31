@@ -5,6 +5,7 @@
  * Règle cardinale : aucun mot ni chiffre inventé ; on déplace, découpe ou met en forme le texte existant.
  */
 import { sentences, splitLongText, LIMITS } from './slideadd.js';
+import { parseDuration, parseShare } from './dataart.js';
 
 const flat = s => String(s || '').replace(/\s*\n\s*/g, ' ').replace(/\s+/g, ' ').trim();
 const words = s => flat(s).split(' ').filter(Boolean);
@@ -44,12 +45,16 @@ function labelFor(text, fig) {
 }
 
 /** Slide vide d'une forme : texte d'aide seulement, à remplacer (aucun contenu inventé). */
+function colLabel(col) { return flat(String(col || '').split('|').slice(1).join(' ')); }
+function cmpHint(t) { return /\b(avant|apr[eè]s|contre|vs\.?|versus|au lieu de|passe\w* de|objectif)\b/i.test(t) || /\bde\s*\d[^.]{0,25}?\s(?:à|a)\s+\d/i.test(t); }
+
 export function blankSlideOf(kind = 'typo', base = {}) {
   const s = { kind, title: 'Nouvelle slide', caption: '', visualMetaphor: '', image: '', ...base };
   if (kind === 'metrics') { s.title = 'Votre chiffre clé'; s.leftCol = ''; s.rightCol = ''; }
   if (kind === 'split') { s.title = 'Avant / après'; s.leftCol = ''; s.rightCol = ''; }
   if (kind === 'pillars' || kind === 'timeline') { s.title = kind === 'timeline' ? 'Les étapes' : 'Les points clés'; s.pillars = []; }
   if (kind === 'quote') { s.title = 'Citation'; s.quote = ''; }
+  if (kind === 'dots' || kind === 'dial' || kind === 'units') { s.title = 'Votre chiffre en image'; s.leftCol = ''; s.rightCol = ''; }
   if (CHART_KINDS.has(kind)) { s.title = 'Votre graphique'; s.chartData = ''; }
   return s;
 }
@@ -100,11 +105,44 @@ export function optimizeSlide(slide = {}, { index = 0, total = 1 } = {}) {
   }
 
   const figs = figuresIn(all);
+  // Le chiffre devient l'image : durées → cadran, part sur 100 → points, avant/après chiffré → carrés
+  const colVals = [slide.leftCol, slide.rightCol].map(c => flat(String(c || '').split('|')[0])).filter(x => /\d/.test(x));
+  const durs = (all.match(/\d+(?:[.,]\d+)?\s*h(?:eures?)?(?:\s*\d{1,2}(?!\d))?|\d+(?:[.,]\d+)?\s*(?:min(?:utes)?|jours?|semaines?)\b/gi) || []).map(flat);
+  const artBase = TEXT_KINDS.has(kind) || kind === 'metrics' || kind === 'split';
+  if (artBase && kind !== 'cover') {
+    const colDur = colVals.filter(v => parseDuration(v) !== null);
+    const d2 = colDur.length === 2 ? colDur : (!colVals.length && durs.length >= 2 ? durs.slice(0, 2) : null);
+    const pctOnly = colVals.length ? colVals.filter(v => /%/.test(v)) : (all.match(/\d+(?:[.,]\d+)?\s*%/g) || []);
+    const nums2 = colVals.length === 2 ? colVals : (cmpHint(all) && figs.length >= 2 ? figs.slice(0, 2) : null);
+    if (d2) {
+      out.push({
+        id: 'to-dial', label: 'Montrer les durées sur un cadran',
+        why: `${d2[0]} contre ${d2[1]} : sur un cadran, l’écart de temps se voit avant même d’être lu.`,
+        patch: { kind: 'dial', leftCol: `${d2[0]} | ${colLabel(slide.leftCol) || 'Aujourd’hui'}`, rightCol: `${d2[1]} | ${colLabel(slide.rightCol) || 'Demain'}` }
+      });
+    }
+    if (pctOnly.length >= 1 && parseShare(pctOnly[0]) !== null && !(pctOnly.length === 2 && colVals.length === 2)) {
+      const share = Math.round(parseShare(pctOnly[0]));
+      const src = colVals.length ? [slide.leftCol, slide.rightCol].find(c => String(c || '').includes(pctOnly[0])) : null;
+      out.push({
+        id: 'to-dots', label: `Montrer ${share} sur 100`,
+        why: `${pctOnly[0]} devient ${share} points allumés sur 100 : la proportion se voit d’un coup d’œil.`,
+        patch: { kind: 'dots', leftCol: `${pctOnly[0]} | ${colLabel(src) || labelFor(all, pctOnly[0]) || ''}`.replace(/\s\|\s$/, ''), rightCol: '' }
+      });
+    }
+    if (!d2 && nums2 && nums2.every(v => /\d/.test(v)) && !nums2.some(v => parseDuration(v) !== null)) {
+      out.push({
+        id: 'to-units', label: 'Montrer l’écart en carrés',
+        why: `${nums2[0]} puis ${nums2[1]} : chaque carré compte, l’écart ressort en couleur.`,
+        patch: { kind: 'units', leftCol: `${nums2[0]} | ${colLabel(slide.leftCol) || 'avant'}`, rightCol: `${nums2[1]} | ${colLabel(slide.rightCol) || 'après'}` }
+      });
+    }
+  }
   const fromTo = /\b(?:de|d’|d')\s*\d[^.]{0,25}?\s(?:à|a)\s+\d/i.test(all);
   const cmp = fromTo || /\b(avant|apr[eè]s|contre|vs\.?|versus|au lieu de)\b/i.test(all);
 
   // 3. Comparaison chiffrée enfouie dans le texte → Avant / après
-  if (cmp && figs.length >= 2 && TEXT_KINDS.has(kind)) {
+  if (cmp && figs.length >= 2 && TEXT_KINDS.has(kind) && !out.some(x => x.id === 'to-dial')) {
     const [a, b] = figs;
     const la = fromTo ? 'Avant' : (labelFor(all, a) || 'Avant');
     const lb = fromTo ? 'Après' : (labelFor(all, b) || 'Après');
@@ -206,7 +244,7 @@ export function auditDeck(slides = []) {
   const n = slides.length;
   slides.forEach((s, i) => {
     const t = flat(s.title);
-    if (!t || /^nouvelle slide$/i.test(t) || /^(votre chiffre clé|votre graphique|les points clés|les étapes|citation)$/i.test(t)) {
+    if (!t || /^nouvelle slide$/i.test(t) || /^(votre chiffre clé|votre chiffre en image|votre graphique|les points clés|les étapes|citation)$/i.test(t)) {
       issues.push({ index: i, id: 'no-title', label: `Slide ${i + 1} sans vrai titre`, why: 'Le titre d’aide n’a pas été remplacé.' });
     }
     const w = words(`${t} ${flat(s.caption)}`).length;
@@ -215,7 +253,7 @@ export function auditDeck(slides = []) {
       const fix = sugs.find(x => x.id === 'caption-split' || x.id === 'title-split');
       issues.push({ index: i, id: 'dense', label: `Slide ${i + 1} trop chargée`, why: `${w} mots : visez moins de ${DENSE_WORDS}.`, fix: fix ? { suggestion: fix } : undefined });
     }
-    const strong = sugs.find(x => ['to-split', 'to-metrics', 'to-pillars', 'to-timeline', 'list-split', 'chart-empty', 'title-split'].includes(x.id) && !(w > DENSE_WORDS && x.id === 'title-split'));
+    const strong = sugs.find(x => ['to-dial', 'to-dots', 'to-units', 'to-split', 'to-metrics', 'to-pillars', 'to-timeline', 'list-split', 'chart-empty', 'title-split'].includes(x.id) && !(w > DENSE_WORDS && x.id === 'title-split'));
     if (strong) issues.push({ index: i, id: strong.id, label: `Slide ${i + 1} : ${strong.label.charAt(0).toLowerCase()}${strong.label.slice(1)}`, why: strong.why, fix: { suggestion: strong } });
   });
   // Doublons de titre

@@ -5,7 +5,7 @@ export const FAMILIES = [
   { id: 2, name: 'Image et texte côte à côte', kinds: ['photo-round'], defaultKind: 'photo-round', usesGrid: true },
   { id: 3, name: 'Typographie monumentale', kinds: ['typo'], defaultKind: 'typo', usesGrid: true },
   { id: 4, name: 'Comparaison', kinds: ['split'], defaultKind: 'split', usesGrid: false },
-  { id: 5, name: 'Chiffre clé', kinds: ['metrics'], defaultKind: 'metrics', usesGrid: true },
+  { id: 5, name: 'Chiffre clé', kinds: ['metrics', 'dots', 'dial', 'units'], defaultKind: 'metrics', usesGrid: true },
   { id: 6, name: 'Graphique', kinds: ['bar', 'line', 'donut', 'radar'], defaultKind: 'bar', usesGrid: false },
   { id: 7, name: 'Processus', kinds: ['timeline', 'cycle'], defaultKind: 'timeline', usesGrid: false },
   { id: 8, name: 'Schéma pédagogique', kinds: ['pillars', 'infographic'], defaultKind: 'pillars', usesGrid: false },

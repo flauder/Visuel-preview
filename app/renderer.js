@@ -12,6 +12,7 @@ import { drawGenerativeVisual, accentOnDark } from './genart.js';
 import { findContentBox } from './engine/crop.js';
 import { ensureFontsLoaded, applyFontsToContext, resolveFonts, failedFontFamilies } from './fonts.js';
 import { buildHitRegions, displayedList } from './engine/hitregions.js';
+import { readDataArt, DATA_ART_KINDS } from './engine/dataart.js';
 
 /* ---------- Zones de texte dessinées (édition directe sur la slide) ----------
  * Pendant un rendu demandé avec meta.hitRegions, chaque ligne de texte d'un champ de la slide est enregistrée
@@ -43,6 +44,37 @@ function recordText(ctx, id, text, x, y, maxW) {
     align: ctx.textAlign, baseline: ctx.textBaseline, ls: parseFloat(ctx.letterSpacing) || 0,
     asc: (mt.fontBoundingBoxAscent ?? mt.actualBoundingBoxAscent) * k, desc: (mt.fontBoundingBoxDescent ?? mt.actualBoundingBoxDescent) * k
   });
+}
+/* Fil continu : boîtes de tous les textes dessinés (unités de la slide), pour que la ligne passe entre les mots. */
+let threadRec = null;
+let threadScale = 1;
+const threadHooked = new WeakSet();
+function hookThreadText(ctx) {
+  if (threadHooked.has(ctx)) return;
+  threadHooked.add(ctx);
+  const draw = ctx.fillText;
+  if (typeof draw !== 'function') return;
+  try {
+    Object.defineProperty(ctx, 'fillText', {
+      configurable: true, writable: true,
+      value: function fillText(text, x, y, maxW) {
+        if (threadRec && String(text).trim()) {
+          try {
+            const m = this.getTransform();
+            const mt = this.measureText(String(text));
+            let w = mt.width; if (maxW > 0 && w > maxW) w = maxW;
+            const k = Math.hypot(m.a, m.b) / threadScale;
+            const X = (m.a * x + m.c * y + m.e) / threadScale, Y = (m.b * x + m.d * y + m.f) / threadScale;
+            const ww = w * k;
+            const left = this.textAlign === 'center' ? X - ww / 2 : (this.textAlign === 'right' || this.textAlign === 'end') ? X - ww : X;
+            const asc = (mt.actualBoundingBoxAscent || mt.fontBoundingBoxAscent || 20) * k, desc = (mt.actualBoundingBoxDescent || 6) * k;
+            threadRec.push({ x0: left, x1: left + ww, y0: Y - asc, y1: Y + desc });
+          } catch { /* mesure impossible : texte ignoré */ }
+        }
+        return arguments.length > 3 ? draw.call(this, text, x, y, maxW) : draw.call(this, text, x, y);
+      }
+    });
+  } catch { /* contexte non modifiable */ }
 }
 function hookFillText(ctx) {
   if (hookedCtx.has(ctx)) return;
@@ -177,7 +209,10 @@ export const SLIDE_KINDS = [
   { id: 'pillars',     label: '4 Piliers' },
   { id: 'quote',       label: 'Citation grand format' },
   { id: 'infographic', label: 'Infographie 4 colonnes' },
-  { id: 'closing',     label: 'Clôture & Appel à l’action' }
+  { id: 'closing',     label: 'Clôture & Appel à l’action' },
+  { id: 'dots',        label: 'Chiffre en image · Points sur 100' },
+  { id: 'dial',        label: 'Chiffre en image · Cadran de durées' },
+  { id: 'units',       label: 'Chiffre en image · Carrés avant / après' }
 ];
 
 const IMG_CACHE_MAX = 15;
@@ -2084,7 +2119,7 @@ function resetContext(ctx, w, h) {
   if (typeof ctx?.reset === 'function') { ctx.reset(); return; }
   if (ctx?.canvas) ctx.canvas.width = w;
 }
-const NON_IMAGE_RENDER_KINDS = new Set(['infographic', 'cycle', 'pillars', 'timeline', 'split', 'quote', 'radar', 'bar', 'line', 'donut', 'typo']);
+const NON_IMAGE_RENDER_KINDS = new Set(['infographic', 'cycle', 'pillars', 'timeline', 'split', 'quote', 'radar', 'bar', 'line', 'donut', 'typo', 'dots', 'dial', 'units']);
 
 function drawHeaderBar(ctx, slide, meta, T, styleId, W, M, index, total, overPhoto = false) {
   ctx.fillStyle = overPhoto ? '#ece8e1' : (T.isExec ? (T.secondary || T.muted) : T.ink);
@@ -2640,7 +2675,9 @@ export async function renderSlideToCanvas(canvas, slideIn, index, total, meta = 
     hitRec = null;
     hitHide = null;
   }
+  if (meta.thread && total > 1) { hookThreadText(ctx); threadRec = []; threadScale = scale; } else threadRec = null;
   const done = () => {
+    if (threadRec) { const boxes = threadRec; threadRec = null; drawThread(ctx, meta, T, W, H, index, total, isWide, boxes); }
     if (hitRec) hitStore.set(canvas, buildHitRegions(hitRec));
     hitRec = null;
     hitField = null;
@@ -2670,6 +2707,12 @@ export async function renderSlideToCanvas(canvas, slideIn, index, total, meta = 
   if (!T.isExec) usedDecors = drawVisualStyleDecor(ctx, W, H, M, T, styleId, index, usedDecors);
 
   drawHeaderBar(ctx, slide, meta, T, styleId, W, M, index, total, false);
+
+  if (DATA_ART_KINDS.includes(slide.kind)) {
+    drawDataArtSlide(ctx, slide, layout, T, fontCfg, W, H, M, isWide);
+    drawAttributionFooter(ctx, slide, T, W, H, M);
+    return done();
+  }
 
   if (slide.kind === 'typo') {
     drawTypoSlide(ctx, slide, layout, T, fontCfg, meta, W, H, M, usedDecors);
@@ -3008,4 +3051,196 @@ export async function renderSlideToCanvas(canvas, slideIn, index, total, meta = 
   }
   drawAttributionFooter(ctx, slide, T, W, H, M);
   return done();
+}
+
+/* ---------- « Le chiffre devient l'image » : points sur 100, cadran, carrés ---------- */
+function hashSeed(str) { let h = 2166136261; for (const c of String(str)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+function seededOrder(n, seed) {
+  const a = Array.from({ length: n }, (_, i) => i);
+  let x = seed || 1;
+  for (let i = n - 1; i > 0; i--) { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; const j = (x >>> 0) % (i + 1); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+function withAlpha(hex, a) {
+  const h = String(hex || '#888').replace('#', '');
+  const f = h.length === 3 ? h.split('').map(c => c + c).join('') : h.slice(0, 6);
+  const n = parseInt(f, 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+function drawDataArtSlide(ctx, slide, layout, T, fontCfg, W, H, M, isWide) {
+  const exec = !!T.isExec;
+  const serif = exec ? '"Instrument Serif", Georgia, serif' : fontCfg.titleFont;
+  const weight = fontCfg.titleWeight || (exec ? 400 : 800);
+  const ink = T.ink, accent = T.accent, muted = T.muted, dim = T.line || withAlpha(T.ink, 0.18);
+  const d = readDataArt(slide) || { missing: true };
+  // Zone du visuel et zone du texte
+  const box = isWide ? { x: M, y: 150, w: Math.round(W * 0.5) - M, h: H - 150 - 80 } : { x: M, y: 190, w: W - M * 2, h: 720 };
+  const tx = isWide ? Math.round(W * 0.56) : M;
+  const tw = isWide ? W - tx - M : W - M * 2;
+
+  ctx.save();
+  let bigY = 0;
+  if (slide.kind === 'dots') {
+    const gridH = box.h - (isWide ? 150 : 170);
+    const step = Math.min(box.w, gridH) / 10;
+    const r = step * 0.24;
+    const gx = box.x + (box.w - step * 10) / 2 + step / 2;
+    const gy = box.y + step / 2;
+    const order = seededOrder(100, hashSeed(slide.title));
+    const on = new Set(d.missing ? [] : order.slice(0, d.filled));
+    for (let i = 0; i < 100; i++) {
+      const cx = gx + (i % 10) * step, cy = gy + Math.floor(i / 10) * step;
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      if (on.has(i)) { ctx.fillStyle = accent; ctx.fill(); }
+      else { ctx.setLineDash([3, 4]); ctx.strokeStyle = dim; ctx.lineWidth = 2; ctx.stroke(); ctx.setLineDash([]); }
+    }
+    bigY = gy + step * 9.5 + (isWide ? 110 : 140);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = ink;
+    ctx.font = `${weight} ${isWide ? 120 : 160}px ${serif}`;
+    const big = d.missing ? '—' : (/%/.test(d.big) ? `${Math.round(d.share)}` : d.big);
+    tf('leftCol.0'); ctx.fillText(big, box.x, bigY, box.w * 0.5); tfEnd();
+    const bw = Math.min(ctx.measureText(big).width, box.w * 0.5);
+    ctx.fillStyle = muted;
+    ctx.font = `${weight} ${isWide ? 54 : 70}px ${serif}`;
+    ctx.fillText(d.missing ? '' : 'sur 100', box.x + bw + 22, bigY, box.w * 0.45);
+    ctx.font = `500 ${isWide ? 20 : 24}px Inter, sans-serif`;
+    tf('leftCol.1'); ctx.fillText(d.missing ? 'Renseignez « 38 % | libellé » dans Chiffre · colonne 1' : (d.label || ''), box.x + 4, bigY + (isWide ? 36 : 44), box.w); tfEnd();
+  } else if (slide.kind === 'dial') {
+    const cx = box.x + box.w / 2;
+    const R = Math.min(box.w, box.h - (isWide ? 120 : 140)) / 2 - 20;
+    const cy = box.y + R + 20;
+    const ring = (r, frac, color, lw) => {
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.strokeStyle = withAlpha(T.ink, 0.06); ctx.lineWidth = lw; ctx.stroke();
+      if (frac > 0) { ctx.beginPath(); ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, frac)); ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.lineCap = 'butt'; ctx.stroke(); }
+    };
+    // graduations
+    for (let k = 0; k < 60; k++) {
+      const a = (k / 60) * Math.PI * 2 - Math.PI / 2;
+      const r1 = R + 10, r2 = R + (k % 5 === 0 ? 26 : 18);
+      ctx.beginPath(); ctx.moveTo(cx + r1 * Math.cos(a), cy + r1 * Math.sin(a)); ctx.lineTo(cx + r2 * Math.cos(a), cy + r2 * Math.sin(a));
+      ctx.strokeStyle = k % 5 === 0 ? muted : dim; ctx.lineWidth = 2; ctx.stroke();
+    }
+    const lw = R * 0.16;
+    const max = d.missing ? 1 : d.scale.max;
+    ring(R - lw / 2, d.missing ? 0 : (d.a || 0) / max, withAlpha(T.muted, 0.55), lw);
+    ring(R - lw * 1.9, d.missing ? 0 : (d.b || 0) / max, accent, lw);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = ink;
+    ctx.font = `${weight} ${Math.round(R * 0.36)}px ${serif}`;
+    tf('leftCol.0'); ctx.fillText(d.missing ? '—' : (d.aText || d.bText), cx, cy + R * 0.1, R * 1.1); tfEnd();
+    if (!d.missing && d.scale.label) {
+      ctx.fillStyle = muted; ctx.font = `500 ${isWide ? 18 : 20}px Inter, sans-serif`;
+      ctx.fillText(`cadran de ${d.scale.label}`, cx, cy + R * 0.1 + (isWide ? 34 : 40), R);
+    }
+    // légende
+    ctx.textAlign = 'left';
+    const ly = cy + R + (isWide ? 62 : 78);
+    const items = d.missing ? [['Renseignez « 2 h 40 | aujourd’hui » et « 15 min | demain »', withAlpha(T.muted, 0.55), 'leftCol']]
+      : [[`${d.aText}${d.aLabel ? ` · ${d.aLabel}` : ''}`, withAlpha(T.muted, 0.55), 'leftCol'], [`${d.bText}${d.bLabel ? ` · ${d.bLabel}` : ''}`, accent, 'rightCol']].filter(x => x[0].trim());
+    let lx = box.x;
+    ctx.font = `500 ${isWide ? 20 : 24}px Inter, sans-serif`;
+    for (const [txt, col, field] of items) {
+      ctx.fillStyle = col; ctx.fillRect(lx, ly - 14, 30, 12);
+      ctx.fillStyle = col === accent ? accent : muted;
+      tf(`${field}.1`); ctx.fillText(txt, lx + 42, ly, box.w / 2 - 50); tfEnd();
+      lx += Math.min(box.w / 2, ctx.measureText(txt).width + 90);
+    }
+    bigY = ly;
+  } else if (slide.kind === 'units') {
+    const n = d.missing ? 100 : d.grid;
+    const areaH = box.h - (isWide ? 150 : 180);
+    let cols = Math.max(5, Math.ceil(Math.sqrt(n * box.w / areaH)));
+    const rows = Math.ceil(n / cols);
+    const cell = Math.min(box.w / cols, areaH / rows);
+    const sz = cell * 0.76;
+    const ox = box.x + (box.w - cols * cell) / 2;
+    for (let i = 0; i < n; i++) {
+      const x = ox + (i % cols) * cell, y = box.y + Math.floor(i / cols) * cell;
+      if (!d.missing && i < Math.min(d.ca, d.cb)) { ctx.fillStyle = withAlpha(T.ink, 0.82); ctx.fillRect(x, y, sz, sz); }
+      else if (!d.missing && d.cb > d.ca && i < d.cb) { ctx.fillStyle = accent; ctx.fillRect(x, y, sz, sz); }
+      else { ctx.strokeStyle = dim; ctx.lineWidth = 1.5; ctx.strokeRect(x + 0.75, y + 0.75, sz - 1.5, sz - 1.5); }
+    }
+    bigY = box.y + rows * cell + (isWide ? 100 : 130);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = d.missing ? muted : accent;
+    ctx.font = `${weight} ${isWide ? 110 : 150}px ${serif}`;
+    const big = d.missing ? '—' : d.deltaText;
+    ctx.fillText(big, box.x, bigY, box.w * 0.55);
+    ctx.fillStyle = muted;
+    ctx.font = `500 ${isWide ? 20 : 24}px Inter, sans-serif`;
+    const leg = d.missing ? 'Renseignez la valeur avant (colonne 1) et après (colonne 2)'
+      : `${d.aText}${d.aLabel ? ` ${d.aLabel}` : ''} → ${d.bText}${d.bLabel ? ` ${d.bLabel}` : ''}${d.per > 1 ? ` · 1 case = ${d.per}` : ''}`;
+    tf('rightCol.1'); ctx.fillText(leg, box.x + 4, bigY + (isWide ? 36 : 46), box.w); tfEnd();
+  }
+  ctx.restore();
+
+  // Titre et conclusion
+  ctx.textAlign = 'left';
+  const startY = isWide ? 300 : Math.max(bigY + 110, 1040);
+  const ft = fitTitle(ctx, slide.title || '', tw, isWide ? 4 : 2, isWide ? 64 : Math.min(84, layout.titleSize), 30, fontCfg.titleFont, fontCfg.uppercase, weight);
+  ctx.fillStyle = ink;
+  ctx.font = `${weight} ${ft.size}px ${fontCfg.titleFont}`;
+  tf('title');
+  ft.lines.forEach((l, i) => ctx.fillText(l, tx, startY + i * ft.size * layout.lineHeight, tw));
+  tfEnd();
+  if (slide.caption) {
+    ctx.fillStyle = muted;
+    ctx.font = `400 ${isWide ? 22 : 24}px Inter, sans-serif`;
+    tf('caption');
+    const cy0 = startY + ft.lines.length * ft.size * layout.lineHeight + (isWide ? 18 : 8);
+    wrapText(ctx, slide.caption, tw, isWide ? 4 : 2).forEach((l, i) => ctx.fillText(l, tx, cy0 + i * (isWide ? 32 : 34), tw));
+    tfEnd();
+  }
+}
+
+/* ---------- Fil continu : une ligne traverse tout le carrousel (panorama) ----------
+ * Hauteurs fixées aux bords de chaque slide : la ligne d'une slide finit exactement où commence celle de la suivante. */
+function threadBoundary(k, total, seed) {
+  if (k <= 0) return 0.40;
+  if (k >= total) return 0.76;
+  let x = (seed + k * 2654435761) >>> 0; x ^= x << 13; x ^= x >>> 17; x ^= x << 5;
+  const wob = (((x >>> 0) % 1000) / 1000 - 0.5) * 0.14;
+  return 0.40 + (k / total) * 0.36 + wob;
+}
+function drawThread(ctx, meta, T, W, H, index, total, isWide, boxes = []) {
+  if (!meta?.thread || !(total > 1) || !(index >= 0)) return;
+  const seed = 97;
+  const y0 = threadBoundary(index, total, seed) * H;
+  const y1 = threadBoundary(index + 1, total, seed) * H;
+  const amp = (((index * 7919) % 11) / 11 - 0.5) * H * 0.10;
+  const yAt = x => { const t = x / W; const st = t * t * (3 - 2 * t); return y0 + (y1 - y0) * st + Math.sin(Math.PI * t) * amp; };
+  ctx.save();
+  const g = ctx.createLinearGradient(0, 0, W, 0);
+  const a0 = 0.35 + 0.55 * (index / Math.max(1, total - 1));
+  const a1 = 0.35 + 0.55 * ((index + 1) / Math.max(1, total - 1));
+  g.addColorStop(0, withAlpha(T.accent, Math.min(0.95, a0)));
+  g.addColorStop(1, withAlpha(T.accent, Math.min(0.95, a1)));
+  ctx.strokeStyle = g;
+  ctx.lineWidth = isWide ? 3 : 4;
+  ctx.lineCap = 'butt';
+  // La ligne s'interrompt autour des textes (marge de 16 px) : elle passe derrière les mots sans les barrer
+  const pad = 16;
+  const hit = (x, y) => boxes.some(b => x >= b.x0 - pad && x <= b.x1 + pad && y >= b.y0 - pad && y <= b.y1 + pad);
+  ctx.beginPath();
+  let pen = false;
+  for (let x = -2; x <= W + 2; x += 3) {
+    const y = yAt(Math.max(0, Math.min(W, x)));
+    if (hit(x, y)) { pen = false; continue; }
+    if (!pen) { ctx.moveTo(x, y); pen = true; } else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+  // Repère de la slide : un point sur la ligne (plein sur la dernière)
+  let mx = W * (index === total - 1 ? 0.78 : 0.5);
+  for (let k = 0; k < 40 && hit(mx, yAt(mx)); k++) mx = W * (0.5 + ((k % 2 ? -1 : 1) * Math.ceil((k + 1) / 2) * 0.02));
+  const my = yAt(mx);
+  ctx.fillStyle = T.bg || '#000';
+  ctx.beginPath(); ctx.arc(mx, my, isWide ? 9 : 11, 0, Math.PI * 2); ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = T.accent;
+  ctx.beginPath(); ctx.arc(mx, my, isWide ? 9 : 11, 0, Math.PI * 2); ctx.stroke();
+  if (index === total - 1) {
+    ctx.fillStyle = T.accent; ctx.beginPath(); ctx.arc(mx, my, isWide ? 5 : 6, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 0.5; ctx.beginPath(); ctx.arc(mx, my, isWide ? 22 : 28, 0, Math.PI * 2); ctx.lineWidth = 1.5; ctx.stroke(); ctx.globalAlpha = 1;
+  }
+  ctx.restore();
 }

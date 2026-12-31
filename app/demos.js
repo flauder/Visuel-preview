@@ -15,7 +15,7 @@ import { compressImageDataUrl } from './storage.js';
 
 const $ = id => document.getElementById(id);
 const escapeHtml = s => String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
-const NON_IMAGE_KINDS = new Set(['cycle', 'pillars', 'timeline', 'split', 'quote', 'infographic', 'typo', 'closing', 'radar', 'bar', 'line', 'donut']);
+const NON_IMAGE_KINDS = new Set(['cycle', 'pillars', 'timeline', 'split', 'quote', 'infographic', 'typo', 'closing', 'radar', 'bar', 'line', 'donut', 'dots', 'dial', 'units']);
 
 const LOT1_REF_PHRASES = [
   ['Un chatbot répond. Un agent agit.', 'Comparaison'],
