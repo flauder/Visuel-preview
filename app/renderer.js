@@ -519,7 +519,11 @@ function drawCoverImage(ctx, img, x, y, w, h, radius = 0, focal = { fx: 0.5, fy:
   const fx = Math.max(0, Math.min(1, typeof focal?.fx === 'number' ? focal.fx : 0.5));
   const fy = Math.max(0, Math.min(1, typeof focal?.fy === 'number' ? focal.fy : 0.5));
   // Fil continu : la ligne s'efface devant le sujet de la photo (zone autour du point focal)
-  if (threadRec && img) threadRec.push({ x0: x + w * Math.max(0, fx - 0.2), x1: x + w * Math.min(1, fx + 0.2), y0: y + h * Math.max(0, fy - 0.17), y1: y + h * Math.min(1, fy + 0.17), soft: true });
+  if (threadRec && img) {
+    // Image en colonne (image et texte) : toute la colonne ; pleine page : la zone du sujet autour du point focal
+    const half = w < 700 ? 0.5 : 0.22;
+    threadRec.push({ x0: x + w * Math.max(0, fx - half), x1: x + w * Math.min(1, fx + half), y0: y + h * (half === 0.5 ? 0 : Math.max(0, fy - 0.24)), y1: y + h, soft: true });
+  }
   const ox = Math.min(0, Math.max(w - dw, w * 0.5 - dw * fx));
   const oy = Math.min(0, Math.max(h - dh, h * 0.5 - dh * fy));
   // Source = partie visible uniquement (évite tout débordement hors de la zone utile)
@@ -3212,7 +3216,10 @@ function drawThread(ctx, meta, T, W, H, index, total, isWide, boxes = []) {
   const y0 = threadBoundary(index, total, seed) * H;
   const y1 = threadBoundary(index + 1, total, seed) * H;
   const amp = (((index * 7919) % 11) / 11 - 0.5) * H * 0.10;
-  const yAt = x => { const t = x / W; const st = t * t * (3 - 2 * t); return y0 + (y1 - y0) * st + Math.sin(Math.PI * t) * amp; };
+  const baseY = x => { const t = x / W; const st = t * t * (3 - 2 * t); return y0 + (y1 - y0) * st + Math.sin(Math.PI * t) * amp; };
+  // Sur une photo, le fil passe derrière le sujet : il s'efface sur toute la colonne du sujet (tête et corps)
+  const softs = boxes.filter(b => b.soft);
+  const yAt = baseY;
   ctx.save();
   const g = ctx.createLinearGradient(0, 0, W, 0);
   const a0 = 0.35 + 0.55 * (index / Math.max(1, total - 1));
@@ -3224,7 +3231,7 @@ function drawThread(ctx, meta, T, W, H, index, total, isWide, boxes = []) {
   ctx.lineCap = 'butt';
   // La ligne s'interrompt autour des textes (marge de 16 px) : elle passe derrière les mots sans les barrer
   const pad = 16;
-  const hit = (x, y) => boxes.some(b => x >= b.x0 - pad && x <= b.x1 + pad && y >= b.y0 - pad && y <= b.y1 + pad);
+  const hit = (x, y) => boxes.some(b => x >= b.x0 - pad && x <= b.x1 + pad && y >= b.y0 - pad && (b.soft || y <= b.y1 + pad));
   const trace = () => {
     ctx.beginPath();
     let pen = false;
@@ -3245,10 +3252,17 @@ function drawThread(ctx, meta, T, W, H, index, total, isWide, boxes = []) {
   ctx.lineWidth = lwMain;
   trace(); ctx.stroke();
   // Repère de la slide : un point sur la ligne (plein sur la dernière)
-  let mx = W * (index === total - 1 ? 0.78 : 0.5);
-  for (let k = 0; k < 40 && hit(mx, yAt(mx)); k++) mx = W * (0.5 + ((k % 2 ? -1 : 1) * Math.ceil((k + 1) / 2) * 0.02));
+  // Repère : jamais sur un texte, ni sur le sujet d'une photo (tête et corps : toute la colonne sous le point focal)
+  const rMark = isWide ? 30 : 36;
+  const onSubject = (x, y) => boxes.some(b => b.soft && x >= b.x0 - rMark && x <= b.x1 + rMark && y >= b.y0 - rMark);
+  const nearGap = x => { for (let dx = -60; dx <= 60; dx += 10) { const xx = Math.max(0, Math.min(W, x + dx)); if (hit(xx, yAt(xx))) return true; } return false; };
+  const blocked = (x, y) => onSubject(x, y) || nearGap(x) || boxes.some(b => x >= b.x0 - rMark && x <= b.x1 + rMark && y >= b.y0 - rMark && y <= b.y1 + rMark);
+  const order = index === total - 1 ? [0.78, 0.86, 0.7, 0.62, 0.9] : [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.18, 0.82, 0.12, 0.88];
+  const pick = order.find(f => !blocked(W * f, yAt(W * f)));
+  if (pick === undefined) { ctx.restore(); return; }
+  const mx = W * pick;
   const my = yAt(mx);
-  ctx.fillStyle = T.bg || '#000';
+  ctx.fillStyle = softs.length ? T.accent : (T.bg || '#000');
   ctx.beginPath(); ctx.arc(mx, my, isWide ? 9 : 11, 0, Math.PI * 2); ctx.fill();
   ctx.lineWidth = 3; ctx.strokeStyle = T.accent;
   ctx.beginPath(); ctx.arc(mx, my, isWide ? 9 : 11, 0, Math.PI * 2); ctx.stroke();
