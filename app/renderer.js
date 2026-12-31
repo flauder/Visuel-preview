@@ -518,6 +518,8 @@ function drawCoverImage(ctx, img, x, y, w, h, radius = 0, focal = { fx: 0.5, fy:
   const dh = nh * scale;
   const fx = Math.max(0, Math.min(1, typeof focal?.fx === 'number' ? focal.fx : 0.5));
   const fy = Math.max(0, Math.min(1, typeof focal?.fy === 'number' ? focal.fy : 0.5));
+  // Fil continu : la ligne s'efface devant le sujet de la photo (zone autour du point focal)
+  if (threadRec && img) threadRec.push({ x0: x + w * Math.max(0, fx - 0.2), x1: x + w * Math.min(1, fx + 0.2), y0: y + h * Math.max(0, fy - 0.17), y1: y + h * Math.min(1, fy + 0.17), soft: true });
   const ox = Math.min(0, Math.max(w - dw, w * 0.5 - dw * fx));
   const oy = Math.min(0, Math.max(h - dh, h * 0.5 - dh * fy));
   // Source = partie visible uniquement (évite tout débordement hors de la zone utile)
@@ -3123,6 +3125,7 @@ function drawDataArtSlide(ctx, slide, layout, T, fontCfg, W, H, M, isWide) {
     }
     const lw = R * 0.16;
     const max = d.missing ? 1 : d.scale.max;
+    if (threadRec) threadRec.push({ x0: cx - R - 30, x1: cx + R + 30, y0: cy - R - 30, y1: cy + R + 30 });
     ring(R - lw / 2, d.missing ? 0 : (d.a || 0) / max, withAlpha(T.muted, 0.55), lw);
     ring(R - lw * 1.9, d.missing ? 0 : (d.b || 0) / max, accent, lw);
     ctx.textAlign = 'center';
@@ -3222,14 +3225,25 @@ function drawThread(ctx, meta, T, W, H, index, total, isWide, boxes = []) {
   // La ligne s'interrompt autour des textes (marge de 16 px) : elle passe derrière les mots sans les barrer
   const pad = 16;
   const hit = (x, y) => boxes.some(b => x >= b.x0 - pad && x <= b.x1 + pad && y >= b.y0 - pad && y <= b.y1 + pad);
-  ctx.beginPath();
-  let pen = false;
-  for (let x = -2; x <= W + 2; x += 3) {
-    const y = yAt(Math.max(0, Math.min(W, x)));
-    if (hit(x, y)) { pen = false; continue; }
-    if (!pen) { ctx.moveTo(x, y); pen = true; } else ctx.lineTo(x, y);
-  }
-  ctx.stroke();
+  const trace = () => {
+    ctx.beginPath();
+    let pen = false;
+    for (let x = -2; x <= W + 2; x += 3) {
+      const y = yAt(Math.max(0, Math.min(W, x)));
+      if (hit(x, y)) { pen = false; continue; }
+      if (!pen) { ctx.moveTo(x, y); pen = true; } else ctx.lineTo(x, y);
+    }
+  };
+  // Liseré sombre sous la ligne : lisible sur une photo claire, invisible sur un fond sombre
+  const lwMain = ctx.lineWidth;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+  ctx.lineWidth = lwMain + 4;
+  trace(); ctx.stroke();
+  ctx.restore();
+  ctx.strokeStyle = g;
+  ctx.lineWidth = lwMain;
+  trace(); ctx.stroke();
   // Repère de la slide : un point sur la ligne (plein sur la dernière)
   let mx = W * (index === total - 1 ? 0.78 : 0.5);
   for (let k = 0; k < 40 && hit(mx, yAt(mx)); k++) mx = W * (0.5 + ((k % 2 ? -1 : 1) * Math.ceil((k + 1) / 2) * 0.02));
