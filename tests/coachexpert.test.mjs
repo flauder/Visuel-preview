@@ -22,7 +22,7 @@ test('Orateur faible : verdict « Pas prêt », fautes prouvées par ses propres
     'voilà merci beaucoup pour votre attention si vous avez des questions je suis disponible pour en parler après'
   ]), slides);
   assert.equal(r.level, 'not');
-  assert.match(r.headline, /point le plus faible/);
+  assert.match(r.headline, /sans rien demander/); // la demande absente passe en tête (ordre de priorité fixe)
   const byId = Object.fromEntries(r.criteria.map(c => [c.id, c]));
   assert.ok(byId.hook.score <= 3 && /alors bonjour/.test(byId.hook.evidence));
   assert.ok(byId.close.score <= 3);
@@ -33,12 +33,13 @@ test('Orateur faible : verdict « Pas prêt », fautes prouvées par ses propres
 
 test('Orateur solide : verdict « Prêt à présenter »', () => {
   const r = buildExpertReview(run([
-    'Rappeler un client en 12 minutes au lieu de 45 c’est 38 % de rendez-vous en plus pour nos sites chaque mois',
-    'Ensuite pourquoi c’est urgent : le délai actuel nous coûte des ventes car un lead rappelé après 1 heure convertit deux fois moins',
-    'Donc je vous propose de lancer un pilote sur trois sites en mars et je vous demande votre accord aujourd’hui'
-  ], 9), slides);
+    'Rappeler un client en 12 minutes au lieu de 45 c’est 38 % de rendez-vous en plus pour nos sites chaque mois et c’est la décision que je viens vous demander aujourd’hui parce que chaque minute perdue au téléphone se voit directement dans nos ventes du trimestre',
+    'Pourquoi c’est urgent le délai actuel nous coûte des ventes un lead rappelé après 1 heure convertit deux fois moins qu’un lead rappelé tout de suite et aujourd’hui la moitié de nos leads attendent plus longtemps que ça dans nos concessions',
+    'Concrètement je vous propose de lancer un pilote sur trois sites en mars avec l’équipe du centre d’appels et je vous demande votre accord aujourd’hui pour démarrer lundi et revenir vers vous avec les premiers chiffres dans six semaines'
+  ], 20), slides);
   assert.equal(r.level, 'ready', JSON.stringify(r.criteria.map(c => [c.id, c.score])));
   assert.equal(r.fixes.length, 0);
+  assert.ok(r.improvements.length >= 2, 'même prêt, au moins deux pistes de progrès');
 });
 
 test('Pas assez de parole : aucun verdict inventé', () => {

@@ -7,6 +7,7 @@ import { analyzePitch } from './coach.js';
 import { buildCoachReport, computeScoreProgression, formatReportText, validateGeminiCoachAdvice, durationBoundsFor } from './engine/coachreport.js';
 import { buildSpeakerNotes, compareRuns, validateQaQuestions, validateQaEvaluation } from './engine/coachinsight.js';
 import { createVoiceRecorder } from './coachaudio.js';
+import { applyExpertReview } from './engine/coachexpert.js';
 import { loadCoachHistory, saveCoachRun, clearCoachHistory, renderProgressionChart, renderCoachReport, renderGeminiAdvice, exportCoachReportPdf, syncCoachGeminiVisibility, renderCompare, renderCoachClips, renderQaQuestions, renderQaEvaluation } from './coachreport.js';
 import { exportPdf, exportPptx, exportPng, exportJson } from './exports.js';
 import { fitProjectFile, checkProjectFileSize, PROJECT_FORMAT } from './engine/projectfile.js';
@@ -581,6 +582,7 @@ function finishCoachSession({ stripCmd = false } = {}) {
       projectTitle: state.theme || state.slides[0]?.title || 'Présentation'
     });
     const targets = Array.isArray(source?.targets) && source.targets.length ? source.targets : null;
+    if (!targets) applyExpertReview(report, state.slides); // un seul score, points forts et axes alignés sur le verdict
     let history;
     if (targets) {
       // Essai ciblé : comparé à l'essai de référence, non ajouté à l'historique (il fausserait la progression)

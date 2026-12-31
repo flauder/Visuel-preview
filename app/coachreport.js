@@ -18,7 +18,7 @@ const strList = (v, n = 6, len = 40) => (Array.isArray(v) ? v.slice(0, n).map(x 
 const num = (v, d = null) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 function cleanCoverage(c) {
   if (!c || typeof c !== 'object') return null;
-  return { hasSpeech: !!c.hasSpeech, coverage: Math.max(0, Math.min(100, Math.round(num(c.coverage, 0)))), messageCovered: !!c.messageCovered,
+  return { hasSpeech: !!c.hasSpeech, reading: !!c.reading, coverage: Math.max(0, Math.min(100, Math.round(num(c.coverage, 0)))), messageCovered: !!c.messageCovered,
     figures: strList(c.figures), figuresSaid: strList(c.figuresSaid), figuresMissed: strList(c.figuresMissed), termsSaid: strList(c.termsSaid, 10), termsMissed: strList(c.termsMissed, 5) };
 }
 function cleanVoice(v) {
@@ -45,6 +45,7 @@ function sanitizeHistoryItem(raw) {
     fillerSummary: Array.isArray(raw.fillerSummary) ? raw.fillerSummary.slice(0, 20) : [],
     strengths: Array.isArray(raw.strengths) ? raw.strengths.slice(0, 4).map(String) : [],
     improvements: Array.isArray(raw.improvements) ? raw.improvements.slice(0, 4).map(String) : [],
+    retryPlan: Array.isArray(raw.retryPlan) ? raw.retryPlan.slice(0, 3).map(x => ({ index: num(x?.index, 0), why: strList(x?.why, 4, 80) })) : null,
     voice: cleanVoice(raw.voice), coverageAvg: num(raw.coverageAvg), messagesPassed: num(raw.messagesPassed, 0), spokenWithContent: num(raw.spokenWithContent, 0),
     figuresMissed: Array.isArray(raw.figuresMissed) ? raw.figuresMissed.slice(0, 20).map(f => ({ slide: num(f?.slide, 0), figure: String(f?.figure || '').slice(0, 40) })) : [], figuresTotal: num(raw.figuresTotal, 0),
     slides: raw.slides.slice(0, 50).map((s, idx) => ({
@@ -295,6 +296,7 @@ function messageCell(s) {
   const c = s.coverage;
   if (!c || !c.hasSpeech) return s.words > 0 ? '<small class="cr-sub">trop court pour juger</small>' : '—';
   const miss = c.figuresMissed?.length ? ` <small class="cr-sub">oublié : ${c.figuresMissed.map(esc).join(', ')}</small>` : '';
+  if (c.reading) return `<span class="cr-badge is-warn">Lu</span>${miss}`;
   return `<span class="cr-badge ${c.messageCovered ? 'is-ok' : 'is-warn'}">${c.messageCovered ? 'Passé' : 'Non passé'}</span>${miss}`;
 }
 

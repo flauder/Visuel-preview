@@ -202,6 +202,8 @@ export function buildSpeakerNotes(slide = {}, bounds = { min: 15, max: 55 }) {
 
 /** Slides à refaire en priorité (message non passé, chiffre oublié, durée hors repère, score faible). */
 export function buildRetryPlan(report, max = 3) {
+  // Plan du coach expert (trié par gravité) en priorité
+  if (Array.isArray(report?.retryPlan) && !report.targeted) return report.retryPlan.slice(0, max).map(x => ({ index: x.index, w: 1, why: x.why })).sort((a, b) => a.index - b.index);
   let slides = Array.isArray(report?.slides) ? report.slides : [];
   if (Array.isArray(report?.targets) && report.targets.length) slides = slides.filter(s => report.targets.includes(s.index));
   const scored = slides.map(s => {
@@ -211,7 +213,6 @@ export function buildRetryPlan(report, max = 3) {
     if (s.coverage?.hasSpeech && s.coverage.figuresMissed?.length) { w += 3; why.push(`chiffre oublié (${s.coverage.figuresMissed[0]})`); }
     if (s.durationStatus === 'long') { w += 2; why.push('trop longue'); }
     if (s.durationStatus === 'short') { w += 1; why.push('trop courte'); }
-    if (typeof s.score === 'number' && s.score < 70) { w += 1; why.push(`score ${s.score}/100`); }
     return { index: s.index, w, why };
   }).filter(x => x.w > 0).sort((a, b) => b.w - a.w || a.index - b.index).slice(0, max);
   return scored.sort((a, b) => a.index - b.index);
