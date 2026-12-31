@@ -5,6 +5,7 @@
 import { FILLERS } from './coach.js';
 import { formatDuration, computeScoreProgression, formatReportText, FILLER_CAPTURE_NOTE } from './engine/coachreport.js';
 import { buildRetryPlan } from './engine/coachinsight.js';
+import { buildExpertReview } from './engine/coachexpert.js';
 import { loadScript, slugify } from './exports.js';
 
 export const COACH_HISTORY_KEY = 'studio.coachHistory';
@@ -202,8 +203,9 @@ export function renderProgressionChart(canvas, history = [], activeId = '') {
   }
 }
 
-export function renderCoachReport(report, history = [], { canUseGemini = false } = {}) {
+export function renderCoachReport(report, history = [], { canUseGemini = false, slides = [] } = {}) {
   if (!report) return;
+  renderExpertReview(report.targeted ? null : buildExpertReview(report, slides));
   const prog = computeScoreProgression(history, report);
 
   $('cr-title').textContent = report.projectTitle || 'Compte rendu de répétition';
@@ -390,7 +392,15 @@ export function renderGeminiAdvice(advice) {
   if (!box) return;
   if (!advice) { box.classList.add('hidden'); box.innerHTML = ''; return; }
   const blocks = [];
+  if (advice.verdict) blocks.push(`<p class="cr-gemini-summary"><strong>${esc(advice.verdict)}</strong></p>`);
   if (advice.summary) blocks.push(`<p class="cr-gemini-summary">${esc(advice.summary)}</p>`);
+  if (advice.faults?.length) blocks.push(`<div><p class="field-label">Les fautes qui vous coûtent le plus</p>${advice.faults.map(f => `<div class="cr-fix">
+    <div class="cr-fix-head">${f.slide ? `<span class="cr-snum">${String(f.slide).padStart(2, '0')}</span>` : ''}<strong>${esc(f.problem)}</strong></div>
+    ${f.quote ? `<p class="cr-fix-said"><span>Vous avez dit</span> « ${esc(f.quote)} »</p>` : ''}
+    ${f.why ? `<p class="cr-crit-ev">${esc(f.why)}</p>` : ''}
+    ${f.rewrite ? `<p class="cr-fix-model"><span>À dire</span> « ${esc(f.rewrite)} »</p>` : ''}
+  </div>`).join('')}</div>`);
+  if (advice.exercises?.length) blocks.push(`<div><p class="field-label">Exercices avant le prochain essai</p><ol class="da-tips">${advice.exercises.map(d => `<li>${esc(d)}</li>`).join('')}</ol></div>`);
   if (advice.delivery?.length) blocks.push(`<div><p class="field-label">Voix, rythme et pauses</p><ul class="da-tips">${advice.delivery.map(d => `<li>${esc(d)}</li>`).join('')}</ul></div>`);
   if (advice.structure?.length) blocks.push(`<div><p class="field-label">Clarté et transitions</p><ul class="da-tips">${advice.structure.map(d => `<li>${esc(d)}</li>`).join('')}</ul></div>`);
   if (advice.slideNotes?.length) blocks.push(`<div><p class="field-label">Notes ciblées par slide</p><ul class="da-tips">${advice.slideNotes.map(n => `<li><b>Slide ${n.slide}</b> — ${esc(n.advice)}</li>`).join('')}</ul></div>`);
@@ -530,3 +540,27 @@ export async function exportCoachReportPdf(report, { history = [], geminiAdvice 
 }
 
 export { formatReportText };
+
+/** Verdict franc, grille de dirigeant et corrections (analyse locale instantanée). */
+export function renderExpertReview(review) {
+  const sec = $('cr-expert'); if (!sec) return;
+  if (!review) { sec.classList.add('hidden'); return; }
+  sec.classList.remove('hidden');
+  sec.dataset.level = review.level;
+  $('cr-expert-heading').textContent = review.verdict;
+  $('cr-expert-headline').textContent = review.headline;
+  $('cr-expert-score').textContent = `${review.score} / 100`;
+  $('cr-expert-grid').innerHTML = review.criteria.map(c => `<div class="cr-crit ${c.score >= 7 ? 'is-ok' : c.score >= 5 ? 'is-mid' : 'is-bad'}">
+    <div class="cr-crit-head"><strong>${esc(c.label)}</strong><span>${c.score} / 10</span></div>
+    <div class="cr-crit-bar"><span class="cr-crit-fill" data-w="${c.score * 10}"></span></div>
+    <p class="cr-crit-ev">${esc(c.evidence)}</p>
+    ${c.score < 7 ? `<p class="cr-crit-adv">${esc(c.advice)}</p>` : ''}
+  </div>`).join('');
+  sec.querySelectorAll('.cr-crit-fill').forEach(el => { el.style.width = `${el.dataset.w}%`; });
+  $('cr-expert-fixes').innerHTML = review.fixes.length ? review.fixes.map(f => `<div class="cr-fix">
+    <div class="cr-fix-head"><span class="cr-snum">${String(f.slide + 1).padStart(2, '0')}</span><strong>${esc(f.fault)}</strong>
+      <button type="button" class="btn btn-ghost btn-sm" data-fix-slide="${f.slide}" data-fix-model="${esc(f.model)}" data-icon="mic">Corriger maintenant</button></div>
+    <p class="cr-fix-said"><span>Vous avez dit</span> « ${esc(f.said)}… »</p>
+    <p class="cr-fix-model"><span>À dire</span> « ${esc(f.model)} »</p>
+  </div>`).join('') : '<p class="p-muted">Aucune correction slide par slide : travaillez les critères ci-dessus.</p>';
+}

@@ -549,7 +549,7 @@ function openCoachReport(report, history = loadCoachHistory()) {
   setStatus('cr-status', '');
   setStatus('cr-gemini-status', '');
   renderGeminiAdvice(null);
-  renderCoachReport(report, history, { canUseGemini: canUseCoachGemini });
+  renderCoachReport(report, history, { canUseGemini: canUseCoachGemini, slides: state.slides });
   renderCoachClips(coachClipsByReport.get(report.id) || new Map());
   renderCompare(activeCompare?.id === report.id ? activeCompare.rows : null);
   coachQa.abort?.abort(); coachQa = { questions: [], abort: null, listening: -1 };
@@ -782,6 +782,9 @@ function renderSpeakerNotes(s) {
   $('coach-notes-target').textContent = `Durée cible ${notes.target}`;
   $('coach-notes-points').innerHTML = notes.points.map(p => `<li>${escapeHtml(p)}</li>`).join('');
   $('coach-notes-figs').textContent = notes.figures.length ? `À citer : ${notes.figures.join(' · ')}` : '';
+  const model = coachSession?.active && coachSession.models ? coachSession.models[state.active] : '';
+  $('coach-notes-model')?.classList.toggle('hidden', !model);
+  if ($('coach-notes-model')) $('coach-notes-model').textContent = model ? `Commencez par : « ${model} »` : '';
 }
 
 let autoGenDeck = '';
@@ -2864,12 +2867,12 @@ $('btn-coach-next').addEventListener('click', () => {
 });
 
 /** Démarre une répétition complète, ou ciblée sur quelques slides (targets) comparée à baseline. */
-function startCoachRun(targets = null, baseline = null) {
+function startCoachRun(targets = null, baseline = null, models = null) {
   stopAllVoice('coach'); showCoachLive(); lastInterruptedCoachSession = null;
   coachVoice?.dispose(); coachVoice = null;
   const order = Array.isArray(targets) ? targets.filter(i => Number.isInteger(i) && i >= 0 && i < state.slides.length) : [];
   if (order.length) state.active = order[0];
-  coachSession = { active: true, startedAt: Date.now(), targets: order.length ? order : null, baseline: order.length ? baseline : null, slides: state.slides.map((_, i) => ({ rawSec: 0, transcripts: [], visited: i === state.active })) };
+  coachSession = { active: true, startedAt: Date.now(), targets: order.length ? order : null, baseline: order.length ? baseline : null, models: models || null, slides: state.slides.map((_, i) => ({ rawSec: 0, transcripts: [], visited: i === state.active })) };
   coachTranscript = ''; coachStart = Date.now();
   $('coach-transcript').textContent = 'Je vous écoute… présentez cette slide à voix haute.';
   setStatus('coach-status', '');
@@ -2900,6 +2903,14 @@ if ($('coach-audio-opt')) {
   $('coach-audio-opt').checked = coachAudioEnabled();
   $('coach-audio-opt').addEventListener('change', e => { try { localStorage.setItem('studio.coachAudio', e.target.checked ? '1' : '0'); } catch { /* ignoré */ } });
 }
+$('cr-expert-fixes')?.addEventListener('click', e => {
+  const b = e.target.closest('[data-fix-slide]'); if (!b || !activeCoachReport) return;
+  const i = Number(b.dataset.fixSlide);
+  if (!Number.isInteger(i) || i < 0 || i >= state.slides.length) return;
+  coachGeminiAbort?.abort();
+  const baseline = activeCoachReport.targeted ? (activeCoachReport.baseline || activeCoachReport) : activeCoachReport;
+  startCoachRun([i], baseline, { [i]: b.dataset.fixModel || '' });
+});
 $('btn-cr-retry')?.addEventListener('click', () => {
   if (!activeCoachReport) return;
   const targets = String($('btn-cr-retry').dataset.targets || '').split(',').filter(Boolean).map(Number);
@@ -2945,7 +2956,7 @@ $('cr-history-list')?.addEventListener('click', e => {
 $('btn-cr-clear-history')?.addEventListener('click', () => {
   if (typeof confirm === 'function' && !confirm('Effacer l’historique des 10 dernières répétitions de ce navigateur ?')) return;
   clearCoachHistory();
-  if (activeCoachReport) renderCoachReport(activeCoachReport, [], { canUseGemini: canUseCoachGemini });
+  if (activeCoachReport) renderCoachReport(activeCoachReport, [], { canUseGemini: canUseCoachGemini, slides: state.slides });
   setStatus('cr-status', 'Historique des répétitions effacé.', 'ok');
 });
 $('btn-coach-gemini')?.addEventListener('click', async () => {
@@ -2953,14 +2964,14 @@ $('btn-coach-gemini')?.addEventListener('click', async () => {
   if (!canUseCoachGemini()) { setStatus('cr-gemini-status', 'Option désactivée (clé Gemini absente ou « Analyse locale uniquement » cochée).', 'err'); return; }
   const btn = $('btn-coach-gemini'); btn.disabled = true;
   coachGeminiAbort?.abort(); const ctl = new AbortController(); coachGeminiAbort = ctl;
-  setStatus('cr-gemini-status', 'Gemini analyse votre transcription et vos mesures…');
+  setStatus('cr-gemini-status', 'Le coach expert relit toute votre prise de parole…');
   try {
-    const raw = await generateCoachAdviceWithGemini(activeCoachReport, { audience: effectiveAudience(), objective: state.objective, tone: state.tone, signal: ctl.signal });
+    const raw = await generateCoachAdviceWithGemini(activeCoachReport, { audience: effectiveAudience(), objective: state.objective, tone: state.tone, signal: ctl.signal, slidesContent: state.slides });
     const advice = validateGeminiCoachAdvice(raw, activeCoachReport.slides?.length || 50);
     if (!advice) { setStatus('cr-gemini-status', 'Réponse Gemini vide ou inexploitable : vos mesures locales restent intactes.', 'err'); return; }
     activeCoachGeminiAdvice = advice;
     renderGeminiAdvice(advice);
-    setStatus('cr-gemini-status', 'Conseils détaillés Gemini prêts (inclus dans la copie et l’export PDF).', 'ok');
+    setStatus('cr-gemini-status', 'Analyse experte prête (incluse dans la copie et l’export PDF).', 'ok');
   } catch (e) {
     if (e?.name !== 'AbortError') setStatus('cr-gemini-status', e?.message || 'Gemini indisponible pour le moment.', 'err');
   } finally {

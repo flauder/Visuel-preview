@@ -302,7 +302,10 @@ export function formatReportText(report, { progression = null, geminiAdvice = nu
   }
   if (geminiAdvice) {
     lines.push('', 'CONSEILS DÉTAILLÉS (GEMINI)');
+    if (geminiAdvice.verdict) lines.push(`Verdict : ${geminiAdvice.verdict}`);
     if (geminiAdvice.summary) lines.push(geminiAdvice.summary);
+    if (geminiAdvice.faults?.length) lines.push('Fautes principales :', ...geminiAdvice.faults.map(f => `- ${f.slide ? `Slide ${f.slide} : ` : ''}${f.problem}${f.quote ? ` (« ${f.quote} »)` : ''}${f.rewrite ? ` -> À dire : « ${f.rewrite} »` : ''}`));
+    if (geminiAdvice.exercises?.length) lines.push('Exercices :', ...geminiAdvice.exercises.map(d => `- ${d}`));
     if (geminiAdvice.delivery?.length) lines.push('Voix et rythme :', ...geminiAdvice.delivery.map(d => `- ${d}`));
     if (geminiAdvice.structure?.length) lines.push('Propos et transitions :', ...geminiAdvice.structure.map(d => `- ${d}`));
     if (geminiAdvice.slideNotes?.length) lines.push('Notes par slide :', ...geminiAdvice.slideNotes.map(n => `- Slide ${n.slide} : ${n.advice}`));
@@ -327,5 +330,13 @@ export function validateGeminiCoachAdvice(raw, slideCount = 50) {
     .map(n => ({ slide: Number(n.slide), advice: cleanStr(n.advice, 240) }))
     .filter(n => Number.isInteger(n.slide) && n.slide >= 1 && n.slide <= Math.max(1, slideCount) && n.advice)
     .slice(0, 5);
-  return (!summary && !delivery.length && !structure.length && !slideNotes.length) ? null : { summary, delivery, structure, slideNotes };
+  const verdict = cleanStr(raw.verdict, 160);
+  const faults = (Array.isArray(raw.faults) ? raw.faults : [])
+    .filter(f => f && typeof f === 'object')
+    .map(f => ({ slide: Number.isInteger(Number(f.slide)) && Number(f.slide) >= 1 && Number(f.slide) <= Math.max(1, slideCount) ? Number(f.slide) : null,
+      problem: cleanStr(f.problem, 200), quote: cleanStr(f.quote, 240), why: cleanStr(f.why, 300), rewrite: cleanStr(f.rewrite, 400) }))
+    .filter(f => f.problem)
+    .slice(0, 6);
+  const exercises = cleanArr(raw.exercises, 3);
+  return (!summary && !verdict && !faults.length && !delivery.length && !structure.length && !slideNotes.length) ? null : { verdict, summary, faults, exercises, delivery, structure, slideNotes };
 }

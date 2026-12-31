@@ -637,6 +637,7 @@
             <p class="coach-notes-sub" id="coach-notes-support"></p>
             <ul class="coach-notes-points" id="coach-notes-points"></ul>
             <p class="coach-notes-figs" id="coach-notes-figs"></p>
+            <p class="coach-notes-model hidden" id="coach-notes-model"></p>
           </article>
 
           <div class="kpi-strip">
@@ -681,6 +682,34 @@
         </header>
 
         <div id="cr-status" class="status-banner hidden" role="status" aria-live="polite"></div>
+
+        <section id="cr-expert" class="cr-card cr-expert hidden" aria-labelledby="cr-expert-heading">
+          <div class="cr-expert-head">
+            <div>
+              <p class="field-label">Verdict du coach</p>
+              <h3 id="cr-expert-heading" class="cr-expert-verdict"></h3>
+              <p class="cr-expert-headline" id="cr-expert-headline"></p>
+            </div>
+            <div class="cr-expert-score"><strong id="cr-expert-score"></strong><span>grille dirigeant</span></div>
+          </div>
+          <div class="cr-expert-grid" id="cr-expert-grid"></div>
+          <div class="cr-expert-fixes-wrap">
+            <p class="field-label">Ce qu’il faut corriger, slide par slide</p>
+            <div id="cr-expert-fixes"></div>
+          </div>
+        </section>
+
+        <section id="cr-gemini-section" class="cr-card cr-gemini hidden" aria-labelledby="cr-gemini-heading">
+          <div class="cr-sec-head">
+            <div>
+              <h3 id="cr-gemini-heading" class="cr-h3">Analyse approfondie du coach expert</h3>
+              <p class="p-muted">Avec Gemini, sur clic uniquement : un coach de dirigeants relit toute votre prise de parole, cite vos phrases, explique chaque faute et réécrit ce que vous auriez dû dire.</p>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-coach-gemini" data-icon="sparkles">Lancer l’analyse experte</button>
+          </div>
+          <div id="cr-gemini-status" class="status-banner hidden" role="status" aria-live="polite"></div>
+          <div id="cr-gemini-body" class="cr-gemini-body hidden"></div>
+        </section>
 
         <section class="cr-kpis" aria-label="Mesures globales">
           <div class="cr-kpi cr-kpi-score" id="cr-kpi-score-box">
@@ -773,17 +802,6 @@
         </section>
         </details>
 
-        <section id="cr-gemini-section" class="cr-card cr-gemini hidden" aria-labelledby="cr-gemini-heading">
-          <div class="cr-sec-head">
-            <div>
-              <h3 id="cr-gemini-heading" class="cr-h3">Conseils détaillés avec Gemini</h3>
-              <p class="p-muted">Optionnel : rien n’est envoyé sans votre clic. Envoie la transcription et les mesures de cet essai à Gemini.</p>
-            </div>
-            <button type="button" class="btn btn-ghost btn-sm" id="btn-coach-gemini" data-icon="sparkles">Conseils détaillés avec Gemini</button>
-          </div>
-          <div id="cr-gemini-status" class="status-banner hidden" role="status" aria-live="polite"></div>
-          <div id="cr-gemini-body" class="cr-gemini-body hidden"></div>
-        </section>
 
         <section id="cr-qa-section" class="cr-card cr-gemini hidden" aria-labelledby="cr-qa-heading">
           <div class="cr-sec-head">

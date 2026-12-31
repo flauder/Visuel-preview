@@ -1247,3 +1247,38 @@ html[data-ui="dark"] .cmdk-scope-btn[aria-pressed="true"]{background:var(--accen
 .cr-more[open]{padding-bottom:16px}
 .cr-more-sum{cursor:pointer;padding:14px 0;font-size:13.5px;color:var(--soft)}
 .cr-more>.cr-card,.cr-more>.cr-two-col{margin-top:12px}
+
+/* ---- Coach expert : verdict, grille, corrections ---- */
+.cr-expert{border-width:1px;border-left:3px solid var(--warn)}
+.cr-expert[data-level="ready"]{border-left-color:var(--ok)}
+.cr-expert[data-level="not"]{border-left-color:var(--err,#a4483b)}
+.cr-expert-head{display:flex;justify-content:space-between;gap:24px;align-items:flex-start}
+.cr-expert-verdict{font-family:var(--serif,Georgia,serif);font-size:30px;font-weight:400;margin:2px 0 6px;color:var(--ink)}
+.cr-expert[data-level="not"] .cr-expert-verdict{color:var(--err,#a4483b)}
+.cr-expert[data-level="almost"] .cr-expert-verdict{color:var(--warn)}
+.cr-expert[data-level="ready"] .cr-expert-verdict{color:var(--ok)}
+.cr-expert-headline{margin:0;font-size:14.5px;line-height:1.55;color:var(--ink);max-width:70ch}
+.cr-expert-score{text-align:right;white-space:nowrap}
+.cr-expert-score strong{display:block;font-family:var(--serif,Georgia,serif);font-size:26px;font-weight:400;color:var(--ink)}
+.cr-expert-score span{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
+.cr-expert-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:18px 0}
+.cr-crit{border:1px solid var(--line);padding:12px 14px;display:grid;gap:6px;align-content:start}
+.cr-crit-head{display:flex;justify-content:space-between;gap:8px;font-size:13.5px}
+.cr-crit-head span{font-variant-numeric:tabular-nums;color:var(--muted)}
+.cr-crit-bar{height:4px;background:var(--bg-2);position:relative;overflow:hidden}
+.cr-crit-fill{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--ok)}
+.cr-crit.is-mid .cr-crit-fill{background:var(--warn)}
+.cr-crit.is-bad .cr-crit-fill{background:var(--err,#a4483b)}
+.cr-crit.is-bad .cr-crit-head span{color:var(--err,#a4483b)}
+.cr-crit-ev{margin:0;font-size:12.5px;line-height:1.5;color:var(--soft)}
+.cr-crit-adv{margin:0;font-size:12.5px;line-height:1.5;color:var(--ink);border-left:2px solid var(--accent);padding-left:8px}
+.cr-fix{border-top:1px solid var(--line);padding:12px 0;display:grid;gap:6px}
+.cr-fix-head{display:flex;align-items:center;gap:10px;font-size:14px}
+.cr-fix-head .btn{margin-left:auto}
+.cr-fix-said,.cr-fix-model{margin:0;font-size:13.5px;line-height:1.5;display:grid;grid-template-columns:110px 1fr;gap:10px}
+.cr-fix-said{color:var(--muted)}
+.cr-fix-model{color:var(--ink)}
+.cr-fix-said span,.cr-fix-model span{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);padding-top:2px}
+.cr-fix-model span{color:var(--accent)}
+.coach-notes-model{margin:4px 0 0;font-size:13.5px;color:var(--ink);border-left:2px solid var(--accent);padding-left:10px}
+@media (max-width:1100px){.cr-expert-grid{grid-template-columns:1fr 1fr}}
