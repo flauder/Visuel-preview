@@ -1,11 +1,13 @@
 /* Studio Exécutif PWA — Main controller (Mobile + PC, 3 free Voice Modes, Gemini DA + Local Fallback). */
 
 import { isVoiceSupported, createDictation, speak, stopSpeaking, detectVoiceCommand } from './voice.js';
-import { generateCoachAdviceWithGemini, generatePostWithGemini, interpretEditWithGemini, rewriteSlideWithGemini, getGeminiKey, setGeminiKey, getPexelsKey, setPexelsKey, setPexelsOrientation, analyzeWithDA, generateLocalStoryboard, generateImageWithGemini, verifyImageWithGemini, generateFreeImagePollinations, searchFreePhotosMulti, urlToSafeDataUrl, STYLE_PROMPTS } from './gemini.js';
+import { generateQaQuestionsWithGemini, evaluateQaAnswersWithGemini, generateCoachAdviceWithGemini, generatePostWithGemini, interpretEditWithGemini, rewriteSlideWithGemini, getGeminiKey, setGeminiKey, getPexelsKey, setPexelsKey, setPexelsOrientation, analyzeWithDA, generateLocalStoryboard, generateImageWithGemini, verifyImageWithGemini, generateFreeImagePollinations, searchFreePhotosMulti, urlToSafeDataUrl, STYLE_PROMPTS } from './gemini.js';
 import { renderSlideToCanvas, clearImgCache, THEMES, VISUAL_STYLES, FONT_STYLES, BG_TEXTURES, CORNER_STYLES, SLIDE_KINDS, getDefaultChartData, onFontFallback } from './renderer.js';
 import { analyzePitch } from './coach.js';
-import { buildCoachReport, computeScoreProgression, formatReportText, validateGeminiCoachAdvice } from './engine/coachreport.js';
-import { loadCoachHistory, saveCoachRun, clearCoachHistory, renderProgressionChart, renderCoachReport, renderGeminiAdvice, exportCoachReportPdf, syncCoachGeminiVisibility } from './coachreport.js';
+import { buildCoachReport, computeScoreProgression, formatReportText, validateGeminiCoachAdvice, durationBoundsFor } from './engine/coachreport.js';
+import { buildSpeakerNotes, checkCoverage, compareRuns, validateQaQuestions, validateQaEvaluation } from './engine/coachinsight.js';
+import { createVoiceRecorder } from './coachaudio.js';
+import { loadCoachHistory, saveCoachRun, clearCoachHistory, renderProgressionChart, renderCoachReport, renderGeminiAdvice, exportCoachReportPdf, syncCoachGeminiVisibility, renderCompare, renderCoachClips, renderQaQuestions, renderQaEvaluation } from './coachreport.js';
 import { exportPdf, exportPptx, exportPng, exportJson } from './exports.js';
 import { fitProjectFile, checkProjectFileSize, PROJECT_FORMAT } from './engine/projectfile.js';
 import { saveProjectState, loadProjectState, compressImageDataUrl, resolvePendingImages, clearProjectState } from './storage.js';
@@ -436,6 +438,48 @@ let activeCoachReport = null;
 let activeCoachGeminiAdvice = null;
 let coachFinishing = false;
 let coachGeminiAbort = null;
+// Coach V6 : capture locale de la voix, extraits audio par slide, répétition ciblée, questions-réponses
+let coachVoice = null;
+const coachClipsByReport = new Map(); // id du compte rendu -> Map(index de slide -> URL d'objet[])
+let activeCompare = null; // { id, rows }
+let coachQa = { questions: [], abort: null, listening: -1 };
+
+function coachOrder() {
+  return coachSession?.active && Array.isArray(coachSession.targets) && coachSession.targets.length ? coachSession.targets : null;
+}
+/** Slide suivante / précédente de la répétition : index, -1 = fin de l'essai, null = bloqué. */
+function coachStepTarget(delta) {
+  const order = coachOrder();
+  if (!order) {
+    const n = state.active + delta;
+    if (n >= state.slides.length) return -1;
+    return n < 0 ? null : n;
+  }
+  const pos = order.indexOf(state.active);
+  const np = pos < 0 ? (delta > 0 ? 0 : -1) : pos + delta;
+  if (np >= order.length) return -1;
+  return np < 0 ? null : order[np];
+}
+function coachAtLast() {
+  const order = coachOrder();
+  return order ? order.indexOf(state.active) >= order.length - 1 : state.active >= state.slides.length - 1;
+}
+function rememberClips(reportId, rec) {
+  if (!reportId || !rec) return;
+  const map = new Map();
+  for (const i of rec.slides()) {
+    const urls = rec.clipsFor(i).map(b => URL.createObjectURL(b));
+    if (urls.length) map.set(i, urls);
+  }
+  coachClipsByReport.set(reportId, map);
+  // Mémoire : on ne garde les extraits que des 3 derniers comptes rendus
+  while (coachClipsByReport.size > 3) {
+    const [oldId, oldMap] = coachClipsByReport.entries().next().value;
+    for (const urls of oldMap.values()) urls.forEach(u => { try { URL.revokeObjectURL(u); } catch { /* ignoré */ } });
+    coachClipsByReport.delete(oldId);
+  }
+  if (activeCoachReport?.id === reportId && isCoachReportOpen()) renderCoachClips(map);
+}
 
 function canUseCoachGemini() { return !!getGeminiKey() && !localAnalysisOnly(); }
 function syncCoachGeminiUI() { syncCoachGeminiVisibility(canUseCoachGemini); }
@@ -459,8 +503,8 @@ function updateOpenReportButton() {
 function updateCoachNavButtons() {
   const prev = $('btn-coach-prev'), next = $('btn-coach-next');
   if (!prev || !next) return;
-  const atLast = state.active >= state.slides.length - 1;
-  prev.disabled = state.active <= 0;
+  const atLast = coachSession?.active ? coachAtLast() : state.active >= state.slides.length - 1;
+  prev.disabled = coachSession?.active ? coachStepTarget(-1) === null : state.active <= 0;
   if (coachSession?.active && atLast) {
     next.disabled = false;
     next.dataset.icon = 'check';
@@ -482,6 +526,7 @@ function commitCurrentCoachSlide(stripCmd = false) {
   entry.rawSec += coachStart ? Math.max(0, (Date.now() - coachStart) / 1000) : 0;
   const spoken = stripCmd ? stripTrailingVoiceCmd(coachTranscript) : String(coachTranscript || '').trim();
   if (spoken) entry.transcripts.push(spoken);
+  coachVoice?.cut(state.active);
   coachTranscript = '';
   coachStart = Date.now();
 }
@@ -505,6 +550,12 @@ function openCoachReport(report, history = loadCoachHistory()) {
   setStatus('cr-gemini-status', '');
   renderGeminiAdvice(null);
   renderCoachReport(report, history, { canUseGemini: canUseCoachGemini });
+  renderCoachClips(coachClipsByReport.get(report.id) || new Map());
+  renderCompare(activeCompare?.id === report.id ? activeCompare.rows : null);
+  coachQa.abort?.abort(); coachQa = { questions: [], abort: null, listening: -1 };
+  stopQaDictation();
+  renderQaQuestions([]); renderQaEvaluation([], [], null);
+  setStatus('cr-qa-status', '');
   window.scrollTo({ top: 0, behavior: 'auto' });
 }
 
@@ -522,12 +573,30 @@ function finishCoachSession({ stripCmd = false } = {}) {
       source = lastInterruptedCoachSession;
     }
     lastInterruptedCoachSession = null;
+    const rec = coachVoice; coachVoice = null;
+    const segments = (source?.slides || []).map((g, i) => ({ ...g, voiceFrames: rec ? rec.framesFor(i) : [] }));
     const report = buildCoachReport({
       slides: state.slides,
-      segments: source?.slides || [],
+      segments,
       projectTitle: state.theme || state.slides[0]?.title || 'Présentation'
     });
-    const history = (report.totalSec > 0 || report.totalWords > 0) ? saveCoachRun(report) : loadCoachHistory();
+    const targets = Array.isArray(source?.targets) && source.targets.length ? source.targets : null;
+    let history;
+    if (targets) {
+      // Essai ciblé : comparé à l'essai de référence, non ajouté à l'historique (il fausserait la progression)
+      report.targeted = true;
+      report.targets = targets;
+      report.baseline = source.baseline || null;
+      report.improvements = (report.improvements || []).filter(t => !/non abordée/.test(t));
+      if (!report.improvements.length) report.improvements = ['Slides ciblées bien reprises : relancez une répétition complète pour confirmer.'];
+      activeCompare = { id: report.id, rows: compareRuns(source.baseline, report, targets) };
+      history = loadCoachHistory();
+    } else {
+      activeCompare = null;
+      history = (report.totalSec > 0 || report.totalWords > 0) ? saveCoachRun(report) : loadCoachHistory();
+    }
+    if (rec) rec.stop().then(() => rememberClips(report.id, rec)).catch(() => {});
+    $('coach-target-banner')?.classList.add('hidden');
     updateCoachNavButtons();
     updateOpenReportButton();
     openCoachReport(report, history);
@@ -541,6 +610,7 @@ function stopAllVoice(except = null) {
   stopSpeaking();
   if (except !== 'brief') briefDictation.stop();
   if (except !== 'refine') refineDictation.stop();
+  if (except !== 'qa') stopQaDictation();
   if (except !== 'edit') {
     editDictation.stop();
     $('btn-mic-edit')?.classList.remove('listening');
@@ -555,6 +625,7 @@ function stopAllVoice(except = null) {
     coachFinishing = true;
     try { coachDictation.stop(); } finally { coachFinishing = false; }
     clearInterval(coachTimer); coachTimer = null; coachStart = 0;
+    coachVoice?.stop().catch(() => {});
   }
 }
 
@@ -608,6 +679,7 @@ function resetCoachForSlide() {
   coachStart = coachDictation.isActive() ? Date.now() : 0;
   const prev = coachSession?.active ? coachSession.slides[state.active] : null;
   if (prev) prev.visited = true;
+  if (coachSession?.active) coachVoice?.begin(state.active);
   const prior = prev?.transcripts?.length ? prev.transcripts.join(' ') : '';
   $('coach-transcript').textContent = prior || (coachDictation.isActive()
     ? 'Je vous écoute… présentez cette slide à voix haute.'
@@ -627,6 +699,7 @@ const coachDictation = createDictation({
         coachSession.active = false;
         lastInterruptedCoachSession = coachSession;
         coachStart = 0;
+        coachVoice?.stop().catch(() => {});
         setStatus('coach-status', 'Écoute interrompue par le navigateur : vos mesures sont conservées. Cliquez sur « Voir le compte rendu ».', '');
       }
       updateCoachNavButtons(); updateOpenReportButton(); updateCoachMetrics();
@@ -642,10 +715,11 @@ const coachDictation = createDictation({
       const cmd = detectVoiceCommand(spoken.split(/\s+/).slice(-4).join(' '));
       if (cmd === 'next') {
         lastCmdAt = Date.now();
-        if (state.active < state.slides.length - 1) { commitCurrentCoachSlide(true); state.active++; resetCoachForSlide(); renderCoachView(); }
-        else { finishCoachSession({ stripCmd: true }); return; }
-      } else if (cmd === 'prev' && state.active > 0) {
-        lastCmdAt = Date.now(); commitCurrentCoachSlide(true); state.active--; resetCoachForSlide(); renderCoachView();
+        const t = coachStepTarget(1);
+        if (t === -1) { finishCoachSession({ stripCmd: true }); return; }
+        if (t !== null) { commitCurrentCoachSlide(true); state.active = t; resetCoachForSlide(); renderCoachView(); }
+      } else if (cmd === 'prev' && coachStepTarget(-1) !== null) {
+        lastCmdAt = Date.now(); commitCurrentCoachSlide(true); state.active = coachStepTarget(-1); resetCoachForSlide(); renderCoachView();
       } else if (cmd === 'finish') {
         lastCmdAt = Date.now(); finishCoachSession({ stripCmd: true }); return;
       } else if (cmd === 'generate_images') {
@@ -672,6 +746,17 @@ function updateCoachMetrics() {
   $('kpi-box-fillers').className = 'kpi-box' + (res.words && res.fillers === 0 ? ' good' : res.fillers > 2 ? ' warn' : '');
   if ($('kpi-box-score')) $('kpi-box-score').className = 'kpi-box' + (res.words ? (res.score >= 80 ? ' good' : res.score < 65 ? ' warn' : '') : '');
   $('coach-tips').innerHTML = res.tips.map(t => `<li>${escapeHtml(t)}</li>`).join('');
+  const lvl = coachVoice?.active() ? coachVoice.level() : 0;
+  if ($('coach-voice-fill')) $('coach-voice-fill').style.width = `${Math.min(100, Math.round(Math.sqrt(lvl) * 260))}%`;
+  if ($('coach-voice-state')) $('coach-voice-state').textContent = !coachSession?.active ? 'Micro inactif' : !coachVoice?.active() ? 'Transcription seule' : lvl < 0.004 ? 'Silence' : lvl < 0.02 ? 'Voix faible' : 'Voix captée';
+  const box = $('coach-cover');
+  if (box) {
+    if (coachSession?.active && fullTranscript.trim()) {
+      const cov = checkCoverage(state.slides[state.active] || {}, fullTranscript);
+      box.innerHTML = [`<span class="cv-chip${cov.messageCovered ? ' is-ok' : ''}">${cov.messageCovered ? 'Message passé' : 'Message à dire'}</span>`,
+        ...cov.figures.map(f => `<span class="cv-chip${cov.figuresSaid.includes(f) ? ' is-ok' : ''}">${escapeHtml(f)}</span>`)].join('');
+    } else box.innerHTML = '';
+  }
   return res;
 }
 
@@ -684,8 +769,25 @@ async function renderCoachView() {
   if (coachSession?.active && coachSession.slides[state.active]) coachSession.slides[state.active].visited = true;
   updateCoachNavButtons();
   updateOpenReportButton();
+  renderSpeakerNotes(s);
+  const order = coachOrder();
+  const banner = $('coach-target-banner');
+  if (banner) {
+    banner.classList.toggle('hidden', !order);
+    if (order) banner.textContent = `Répétition ciblée : slides ${order.map(i => i + 1).join(' et ')} (${Math.max(1, order.indexOf(state.active) + 1)} / ${order.length}). Comparaison avant / après à la fin.`;
+  }
   await renderSlideToCanvas($('coach-canvas'), s, state.active, state.slides.length, meta());
   updateCoachMetrics();
+}
+
+function renderSpeakerNotes(s) {
+  if (!$('coach-notes') || !s) return;
+  const notes = buildSpeakerNotes(s, durationBoundsFor(s.kind));
+  $('coach-notes-msg').textContent = notes.message || 'Slide sans titre : annoncez l’idée en une phrase.';
+  $('coach-notes-support').textContent = notes.support;
+  $('coach-notes-target').textContent = `Durée cible ${notes.target}`;
+  $('coach-notes-points').innerHTML = notes.points.map(p => `<li>${escapeHtml(p)}</li>`).join('');
+  $('coach-notes-figs').textContent = notes.figures.length ? `À citer : ${notes.figures.join(' · ')}` : '';
 }
 
 let autoGenDeck = '';
@@ -2749,29 +2851,62 @@ $('file-json').addEventListener('change', e => {
 
 // Coach controls
 $('btn-coach-prev').addEventListener('click', () => {
+  if (coachSession?.active) {
+    const t = coachStepTarget(-1); if (t === null) return;
+    commitCurrentCoachSlide(); state.active = t; clampActive(); resetCoachForSlide(); renderCoachView(); return;
+  }
   if (state.active <= 0) return;
-  if (coachSession?.active) commitCurrentCoachSlide();
   state.active--; clampActive(); resetCoachForSlide(); renderCoachView();
 });
 $('btn-coach-next').addEventListener('click', () => {
-  if (coachSession?.active && state.active >= state.slides.length - 1) { finishCoachSession(); return; }
+  if (coachSession?.active) {
+    const t = coachStepTarget(1);
+    if (t === -1) { finishCoachSession(); return; }
+    if (t === null) return;
+    commitCurrentCoachSlide(); state.active = t; clampActive(); resetCoachForSlide(); renderCoachView(); return;
+  }
   if (state.active >= state.slides.length - 1) return;
-  if (coachSession?.active) commitCurrentCoachSlide();
   state.active++; clampActive(); resetCoachForSlide(); renderCoachView();
 });
-$('btn-coach-rec').addEventListener('click', () => {
-  if (coachDictation.isActive()) { finishCoachSession(); return; }
+
+/** Démarre une répétition complète, ou ciblée sur quelques slides (targets) comparée à baseline. */
+function startCoachRun(targets = null, baseline = null) {
   stopAllVoice('coach'); showCoachLive(); lastInterruptedCoachSession = null;
-  coachSession = { active: true, startedAt: Date.now(), slides: state.slides.map((_, i) => ({ rawSec: 0, transcripts: [], visited: i === state.active })) };
+  coachVoice?.dispose(); coachVoice = null;
+  const order = Array.isArray(targets) ? targets.filter(i => Number.isInteger(i) && i >= 0 && i < state.slides.length) : [];
+  if (order.length) state.active = order[0];
+  coachSession = { active: true, startedAt: Date.now(), targets: order.length ? order : null, baseline: order.length ? baseline : null, slides: state.slides.map((_, i) => ({ rawSec: 0, transcripts: [], visited: i === state.active })) };
   coachTranscript = ''; coachStart = Date.now();
   $('coach-transcript').textContent = 'Je vous écoute… présentez cette slide à voix haute.';
   setStatus('coach-status', '');
   if (coachDictation.start('')) {
     updateCoachNavButtons(); updateOpenReportButton();
-    clearInterval(coachTimer); coachTimer = setInterval(updateCoachMetrics, 500);
+    clearInterval(coachTimer); coachTimer = setInterval(updateCoachMetrics, 200);
+    const session = coachSession;
+    const rec = createVoiceRecorder();
+    coachVoice = rec;
+    rec.start(state.active).then(r => {
+      if (coachSession !== session || !session.active || coachVoice !== rec) { rec.dispose(); return; }
+      if (!r.ok) { coachVoice = null; setStatus('coach-status', 'Analyse de la voix et réécoute indisponibles (micro refusé ou déjà utilisé) : la transcription continue.', ''); }
+      else if (!r.recording) setStatus('coach-status', 'Réécoute indisponible sur ce navigateur : la transcription et l’analyse de la voix continuent.', '');
+    });
+    renderCoachView();
   } else {
     coachSession = null; coachStart = 0; updateCoachNavButtons(); updateOpenReportButton();
   }
+}
+$('btn-coach-rec').addEventListener('click', () => {
+  if (coachDictation.isActive()) { finishCoachSession(); return; }
+  startCoachRun();
+});
+$('btn-cr-retry')?.addEventListener('click', () => {
+  if (!activeCoachReport) return;
+  const targets = String($('btn-cr-retry').dataset.targets || '').split(',').filter(Boolean).map(Number);
+  if (!targets.length) return;
+  coachGeminiAbort?.abort();
+  // La référence reste l'essai complet d'origine, même après plusieurs essais ciblés
+  const baseline = activeCoachReport.targeted ? (activeCoachReport.baseline || activeCoachReport) : activeCoachReport;
+  startCoachRun(targets, baseline);
 });
 $('btn-coach-open-report')?.addEventListener('click', () => {
   if (lastInterruptedCoachSession) { finishCoachSession(); return; }
@@ -2832,6 +2967,79 @@ $('btn-coach-gemini')?.addEventListener('click', async () => {
     btn.disabled = false;
   }
 });
+// Simulation questions-réponses (Gemini, sur clic uniquement)
+const qaDictation = createDictation({
+  continuous: true,
+  onState: listening => {
+    document.querySelectorAll('[data-qa-mic]').forEach(b => {
+      const on = listening && Number(b.dataset.qaMic) === coachQa.listening;
+      b.classList.toggle('listening', on);
+      b.textContent = on ? 'Arrêter' : 'Répondre à voix haute';
+      b.dataset.icon = on ? 'square-stop' : 'mic';
+    });
+    if (!listening) coachQa.listening = -1;
+  },
+  onTranscript: combined => {
+    const ta = $(`cr-qa-answer-${coachQa.listening}`);
+    if (ta) ta.value = combined;
+  },
+  onError: msg => setStatus('cr-qa-status', msg, 'err')
+});
+function stopQaDictation() { try { qaDictation.stop(); } catch { /* ignoré */ } }
+
+$('btn-cr-qa')?.addEventListener('click', async () => {
+  if (!canUseCoachGemini()) { setStatus('cr-qa-status', 'Option désactivée (clé Gemini absente ou « Analyse locale uniquement » cochée).', 'err'); return; }
+  const btn = $('btn-cr-qa'); if (btn.disabled) return;
+  btn.disabled = true;
+  coachQa.abort?.abort(); const ctl = new AbortController(); coachQa.abort = ctl;
+  setStatus('cr-qa-status', 'Gemini prépare 3 questions de comité de direction à partir de vos slides…');
+  try {
+    const raw = await generateQaQuestionsWithGemini(state.slides, { audience: effectiveAudience(), objective: state.objective, signal: ctl.signal });
+    const questions = validateQaQuestions(raw);
+    if (!questions) { setStatus('cr-qa-status', 'Réponse Gemini inexploitable : réessayez.', 'err'); return; }
+    coachQa.questions = questions;
+    renderQaQuestions(questions);
+    setStatus('cr-qa-status', 'Répondez à chaque question comme devant le comité, puis cliquez sur « Évaluer mes réponses ».', 'ok');
+  } catch (e) {
+    if (e?.name !== 'AbortError') setStatus('cr-qa-status', e?.message || 'Gemini indisponible pour le moment.', 'err');
+  } finally {
+    if (coachQa.abort === ctl) coachQa.abort = null;
+    btn.disabled = false;
+  }
+});
+$('cr-qa-body')?.addEventListener('click', e => {
+  const b = e.target.closest('[data-qa-mic]'); if (!b) return;
+  const i = Number(b.dataset.qaMic);
+  if (qaDictation.isActive() && coachQa.listening === i) { stopQaDictation(); return; }
+  stopAllVoice('qa'); stopQaDictation();
+  coachQa.listening = i;
+  const ta = $(`cr-qa-answer-${i}`);
+  if (!qaDictation.start(ta?.value || '')) coachQa.listening = -1;
+});
+$('btn-cr-qa-eval')?.addEventListener('click', async () => {
+  if (!coachQa.questions.length) return;
+  if (!canUseCoachGemini()) { setStatus('cr-qa-status', 'Option désactivée (clé Gemini absente ou « Analyse locale uniquement » cochée).', 'err'); return; }
+  stopQaDictation();
+  const answers = coachQa.questions.map((_, i) => String($(`cr-qa-answer-${i}`)?.value || '').trim());
+  if (!answers.some(Boolean)) { setStatus('cr-qa-status', 'Répondez au moins à une question avant l’évaluation.', 'err'); return; }
+  const btn = $('btn-cr-qa-eval'); if (btn.disabled) return;
+  btn.disabled = true;
+  coachQa.abort?.abort(); const ctl = new AbortController(); coachQa.abort = ctl;
+  setStatus('cr-qa-status', 'Gemini évalue vos réponses…');
+  try {
+    const raw = await evaluateQaAnswersWithGemini(state.slides, coachQa.questions, answers, { audience: effectiveAudience(), signal: ctl.signal });
+    const ev = validateQaEvaluation(raw, coachQa.questions.length);
+    if (!ev) { setStatus('cr-qa-status', 'Évaluation Gemini inexploitable : vos réponses restent saisies, réessayez.', 'err'); return; }
+    renderQaEvaluation(coachQa.questions, answers, ev);
+    setStatus('cr-qa-status', 'Évaluation prête.', 'ok');
+  } catch (e) {
+    if (e?.name !== 'AbortError') setStatus('cr-qa-status', e?.message || 'Gemini indisponible pour le moment.', 'err');
+  } finally {
+    if (coachQa.abort === ctl) coachQa.abort = null;
+    btn.disabled = false;
+  }
+});
+
 if (typeof MutationObserver === 'function') {
   new MutationObserver(() => {
     if (isCoachReportOpen() && activeCoachReport) renderProgressionChart($('cr-history-canvas'), loadCoachHistory(), activeCoachReport.id);
@@ -2842,8 +3050,13 @@ if (typeof MutationObserver === 'function') {
 function stepSlide(delta, absolute = null) {
   if (!state.slides.length) return;
   if (state.step === 4 && isCoachReportOpen()) return;
-  if (state.step === 4 && coachSession?.active && absolute === null && delta > 0 && state.active >= state.slides.length - 1) { finishCoachSession(); return; }
-  const next = absolute !== null ? absolute : state.active + delta;
+  let next = absolute !== null ? absolute : state.active + delta;
+  if (state.step === 4 && coachSession?.active && absolute === null) {
+    const t = coachStepTarget(delta);
+    if (t === -1) { finishCoachSession(); return; }
+    if (t === null) return;
+    next = t;
+  }
   if (next < 0 || next >= state.slides.length || next === state.active) return;
   if (state.step === 4 && coachSession?.active) commitCurrentCoachSlide();
   state.active = next; clampActive();

@@ -45,8 +45,8 @@ test('Compte rendu : mesures exactes, statuts et slide non répétée', () => {
   assert.equal(report.slides[2].wpm, null);
   assert.equal(report.totalFillers, 2);
   assert.deepEqual(report.fillerSummary.map(f => f.slides), [[2], [2]]);
-  assert.ok(report.strengths.length >= 1 && report.strengths.length <= 3);
-  assert.ok(report.improvements.length >= 1 && report.improvements.length <= 3);
+  assert.ok(report.strengths.length >= 1 && report.strengths.length <= 4); // 4 depuis l'ajout du fond et de la voix
+  assert.ok(report.improvements.length >= 1 && report.improvements.length <= 4);
   assert.equal(report.globalScore, Math.round((report.slides[0].score + report.slides[1].score) / 2));
 });
 

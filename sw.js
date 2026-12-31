@@ -1,5 +1,5 @@
 /* Studio Editorial — assets locaux uniquement ; zéro API externe. */
-const VERSION='studio-editorial-v7.19';
+const VERSION='studio-editorial-v7.20';
 const CORE=[
  './',
  './index.html',
@@ -12,6 +12,8 @@ const CORE=[
  './app/coach.js',
   './app/coachreport.js',
   './app/engine/coachreport.js',
+  './app/engine/coachinsight.js',
+  './app/coachaudio.js',
  './app/exports.js',
  './app/storage.js',
  './app/engine/brief.js',

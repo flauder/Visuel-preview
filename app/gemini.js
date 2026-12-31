@@ -1066,11 +1066,13 @@ export async function generateCoachAdviceWithGemini(report, { audience = 'Dirige
     global: {
       totalSec: report?.totalSec ?? 0, totalWords: report?.totalWords ?? 0, avgWpm: report?.avgWpm ?? null,
       totalFillers: report?.totalFillers ?? 0, globalScore: report?.globalScore ?? null,
-      fillers: (report?.fillerSummary || []).slice(0, 10)
+      fillers: (report?.fillerSummary || []).slice(0, 10),
+      voice: report?.voice ? { pauses: report.voice.pauses, longestSilenceSec: report.voice.longestSilenceSec, variationDb: report.voice.variationDb, expressiveness: report.voice.expressiveness } : null
     },
     slides: (report?.slides || []).slice(0, 30).map(s => ({
       n: s.index + 1, title: String(s.title || '').slice(0, 100),
       elapsedSec: s.elapsedSec, wpm: s.wpm, fillers: s.fillers, durationStatus: s.durationStatus,
+      messageCovered: s.coverage?.hasSpeech ? s.coverage.messageCovered : null, figuresMissed: s.coverage?.figuresMissed || [],
       transcript: String(s.transcript || '').slice(0, 1200)
     }))
   };
@@ -1083,4 +1085,26 @@ Règles strictes :
 Renvoie uniquement ce JSON :
 {"summary":"Synthèse directe en 2 phrases max.","delivery":["1 à 3 conseils voix/rythme/pauses."],"structure":["1 à 3 conseils clarté/transitions."],"slideNotes":[{"slide":1,"advice":"Conseil ciblé (3 slides max)."}]}
 Données de répétition : ${JSON.stringify(payload)}`, { temperature: 0.4, fetchImpl, signal });
+}
+
+/** Simulation de comité : 3 questions difficiles tirées du contenu réel des slides (sur clic uniquement). */
+export async function generateQaQuestionsWithGemini(slides = [], { audience = 'Dirigeants', objective = 'expliquer', signal = null, fetchImpl = null } = {}) {
+  const deck = (slides || []).slice(0, 30).map((s, i) => ({ n: i + 1, title: String(s.title || '').slice(0, 140), caption: String(s.caption || '').slice(0, 300) }));
+  return geminiJson(`Tu joues un comité de direction exigeant (public « ${audience} », objectif de l'orateur « ${objective} »).
+À partir UNIQUEMENT du contenu de cette présentation, pose 3 questions difficiles mais justes qu'un dirigeant poserait juste après : une sur les chiffres ou les preuves, une sur les risques ou le coût, une sur la décision ou la suite.
+Règles : questions courtes (25 mots max), en français, sans emoji, sans inventer de chiffre absent des slides.
+Renvoie uniquement ce JSON : {"questions":["...","...","..."]}
+Présentation : ${JSON.stringify(deck)}`, { temperature: 0.6, fetchImpl, signal });
+}
+
+/** Évaluation des réponses de l'orateur aux questions du comité (sur clic uniquement). */
+export async function evaluateQaAnswersWithGemini(slides = [], questions = [], answers = [], { audience = 'Dirigeants', signal = null, fetchImpl = null } = {}) {
+  const deck = (slides || []).slice(0, 30).map((s, i) => ({ n: i + 1, title: String(s.title || '').slice(0, 140), caption: String(s.caption || '').slice(0, 300) }));
+  const qa = questions.map((q, i) => ({ question: String(q).slice(0, 240), answer: String(answers[i] || '').slice(0, 1500) }));
+  return geminiJson(`Tu es un coach de prise de parole pour dirigeants. Évalue chaque réponse orale (transcrite) à une question de comité de direction (public « ${audience} »).
+Critères : répond-elle directement à la question dès la première phrase, s'appuie-t-elle sur un fait de la présentation, est-elle concise, se termine-t-elle par une conclusion claire ?
+Règles : n'invente aucun chiffre absent de la présentation ou de la réponse ; si la réponse est vide, score 0 et dis-le ; français, sans emoji.
+Renvoie uniquement ce JSON : {"summary":"1 phrase","items":[{"score":0-10,"feedback":"Ce qui marche et ce qui manque, 2 phrases max.","better":"Une version plus percutante de la réponse, 3 phrases max, fidèle à la présentation."}]}
+Présentation : ${JSON.stringify(deck)}
+Questions et réponses : ${JSON.stringify(qa)}`, { temperature: 0.4, fetchImpl, signal });
 }

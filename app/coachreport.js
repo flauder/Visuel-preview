@@ -4,6 +4,7 @@
  */
 import { FILLERS } from './coach.js';
 import { formatDuration, computeScoreProgression, formatReportText, FILLER_CAPTURE_NOTE } from './engine/coachreport.js';
+import { buildRetryPlan, voiceLabel } from './engine/coachinsight.js';
 import { loadScript, slugify } from './exports.js';
 
 export const COACH_HISTORY_KEY = 'studio.coachHistory';
@@ -11,6 +12,20 @@ export const MAX_COACH_HISTORY = 10;
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+
+const strList = (v, n = 6, len = 40) => (Array.isArray(v) ? v.slice(0, n).map(x => String(x).slice(0, len)) : []);
+const num = (v, d = null) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+function cleanCoverage(c) {
+  if (!c || typeof c !== 'object') return null;
+  return { hasSpeech: !!c.hasSpeech, coverage: Math.max(0, Math.min(100, Math.round(num(c.coverage, 0)))), messageCovered: !!c.messageCovered,
+    figures: strList(c.figures), figuresSaid: strList(c.figuresSaid), figuresMissed: strList(c.figuresMissed), termsSaid: strList(c.termsSaid, 10), termsMissed: strList(c.termsMissed, 5) };
+}
+function cleanVoice(v) {
+  if (!v || typeof v !== 'object') return null;
+  return { speechSec: num(v.speechSec, 0), pauses: num(v.pauses, 0), longPauses: num(v.longPauses, 0), longestSilenceSec: num(v.longestSilenceSec, 0),
+    pausesPerMin: num(v.pausesPerMin, 0), variationDb: num(v.variationDb), levelDb: num(v.levelDb),
+    expressiveness: ['flat', 'ok', 'lively', 'none'].includes(v.expressiveness) ? v.expressiveness : 'none', level: ['low', 'ok', 'none'].includes(v.level) ? v.level : 'none' };
+}
 
 function sanitizeHistoryItem(raw) {
   if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !Array.isArray(raw.slides)) return null;
@@ -27,8 +42,10 @@ function sanitizeHistoryItem(raw) {
     visitedSlides: Math.max(0, Math.round(Number(raw.visitedSlides) || 0)),
     spokenSlides: Math.max(0, Math.round(Number(raw.spokenSlides) || 0)),
     fillerSummary: Array.isArray(raw.fillerSummary) ? raw.fillerSummary.slice(0, 20) : [],
-    strengths: Array.isArray(raw.strengths) ? raw.strengths.slice(0, 3).map(String) : [],
-    improvements: Array.isArray(raw.improvements) ? raw.improvements.slice(0, 3).map(String) : [],
+    strengths: Array.isArray(raw.strengths) ? raw.strengths.slice(0, 4).map(String) : [],
+    improvements: Array.isArray(raw.improvements) ? raw.improvements.slice(0, 4).map(String) : [],
+    voice: cleanVoice(raw.voice), coverageAvg: num(raw.coverageAvg), messagesPassed: num(raw.messagesPassed, 0), spokenWithContent: num(raw.spokenWithContent, 0),
+    figuresMissed: Array.isArray(raw.figuresMissed) ? raw.figuresMissed.slice(0, 20).map(f => ({ slide: num(f?.slide, 0), figure: String(f?.figure || '').slice(0, 40) })) : [], figuresTotal: num(raw.figuresTotal, 0),
     slides: raw.slides.slice(0, 50).map((s, idx) => ({
       index: Number.isInteger(s?.index) ? s.index : idx,
       title: String(s?.title || `Slide ${idx + 1}`).slice(0, 160),
@@ -43,7 +60,8 @@ function sanitizeHistoryItem(raw) {
       wpmStatus: ['ok', 'fast', 'slow', 'none'].includes(s?.wpmStatus) ? s.wpmStatus : 'none',
       wpmLabel: String(s?.wpmLabel || '—'),
       transcript: String(s?.transcript || '').slice(0, 6000),
-      visited: !!s?.visited
+      visited: !!s?.visited,
+      coverage: cleanCoverage(s?.coverage), voice: cleanVoice(s?.voice)
     }))
   };
 }
@@ -110,6 +128,7 @@ export function syncCoachGeminiVisibility(canUseGemini) {
   if (!sec) return false;
   const allowed = typeof canUseGemini === 'function' ? !!canUseGemini() : !!canUseGemini;
   sec.classList.toggle('hidden', !allowed);
+  $('cr-qa-section')?.classList.toggle('hidden', !allowed);
   return allowed;
 }
 
@@ -222,6 +241,8 @@ export function renderCoachReport(report, history = [], { canUseGemini = false }
       <td class="cr-num">${s.visited ? esc(formatDuration(s.elapsedSec)) : '—'}</td>
       <td class="cr-num ${wpmCls}">${s.wpm !== null ? `${s.wpm} <small class="cr-sub">m/min</small>` : '—'}</td>
       <td class="cr-num">${fl}</td>
+      <td class="cr-num">${messageCell(s)}</td>
+      <td class="cr-num">${s.voice && s.voice.expressiveness !== 'none' ? esc(voiceLabel(s.voice)) : '—'}</td>
       <td class="cr-num">${s.score !== null ? `${s.score}/100` : '—'}</td>
       <td><span class="cr-badge ${badge}">${esc(s.durationLabel)}</span></td>
     </tr>`;
@@ -262,7 +283,131 @@ export function renderCoachReport(report, history = [], { canUseGemini = false }
       <span class="meta-count">${esc(formatDuration(s.elapsedSec))}${s.words > 0 ? ` · ${s.words} mot${s.words > 1 ? 's' : ''} · ${s.wpm} mots/min` : ''}${s.fillers > 0 ? ` · ${s.fillers} remplissage${s.fillers > 1 ? 's' : ''}` : ''}</span>
     </div>
     <p class="cr-tr-text${s.transcript ? '' : ' is-empty'}">${s.transcript ? highlightFillersHtml(s.transcript) : 'Aucune parole enregistrée sur cette slide.'}</p>
+    <div class="cr-tr-audio" data-audio-idx="${s.index}"></div>
   </div>`).join('');
+
+  renderMessageCard(report);
+  renderVoiceCard(report);
+  renderRetryPlan(report);
+}
+
+function messageCell(s) {
+  const c = s.coverage;
+  if (!c || !c.hasSpeech) return '—';
+  const miss = c.figuresMissed?.length ? ` <small class="cr-sub">oublié : ${c.figuresMissed.map(esc).join(', ')}</small>` : '';
+  return `<span class="cr-badge ${c.messageCovered ? 'is-ok' : 'is-warn'}">${c.messageCovered ? 'Passé' : 'Non passé'}</span> ${c.coverage} %${miss}`;
+}
+
+function renderMessageCard(report) {
+  const box = $('cr-message-body'); if (!box) return;
+  const spoken = (report.slides || []).filter(s => s.coverage?.hasSpeech);
+  $('cr-message-count').textContent = spoken.length ? `${report.messagesPassed ?? 0} / ${spoken.length} message${spoken.length > 1 ? 's' : ''} passé${(report.messagesPassed ?? 0) > 1 ? 's' : ''}` : '';
+  if (!spoken.length) { box.innerHTML = '<p class="p-muted">Aucune parole transcrite : le contrôle du message compare ce que vous dites au contenu de chaque slide.</p>'; return; }
+  box.innerHTML = `<p class="p-muted">Comparaison entre vos mots et le contenu de chaque slide (titre, chiffres, mots clés). Couverture moyenne : ${report.coverageAvg} %.</p>
+  <ul class="cr-msg-list">${spoken.map(s => {
+    const c = s.coverage;
+    const detail = [
+      c.figures.length ? `Chiffres dits : ${c.figuresSaid.length} / ${c.figures.length}${c.figuresMissed.length ? ` (oublié : ${c.figuresMissed.map(esc).join(', ')})` : ''}` : '',
+      !c.messageCovered && c.termsMissed.length ? `À dire : ${c.termsMissed.slice(0, 3).map(w => `« ${esc(w)} »`).join(', ')}` : ''
+    ].filter(Boolean).join(' · ');
+    return `<li><span class="cr-snum">${String(s.index + 1).padStart(2, '0')}</span><span>${esc(s.title)}${detail ? `<br><small class="cr-sub">${detail}</small>` : ''}</span><span class="cr-badge ${c.messageCovered ? 'is-ok' : 'is-warn'}">${c.coverage} %</span></li>`;
+  }).join('')}</ul>`;
+}
+
+function renderVoiceCard(report) {
+  const box = $('cr-voice-body'); if (!box) return;
+  const v = report.voice;
+  if (!v || v.expressiveness === 'none') {
+    $('cr-voice-count').textContent = '';
+    box.innerHTML = '<p class="p-muted">Voix non mesurée sur cet essai (micro refusé, indisponible, ou essai trop court). L’analyse lit uniquement le volume de votre voix, localement.</p>';
+    return;
+  }
+  const expr = v.expressiveness === 'flat' ? 'Monotone' : v.expressiveness === 'lively' ? 'Vivante' : 'Posée';
+  $('cr-voice-count').textContent = `${formatDuration(v.speechSec)} de parole`;
+  box.innerHTML = `<div class="cr-voice-grid">
+    <div><strong>${v.pauses}</strong><span>pauses marquées (≥ 0,5 s) · ${v.pausesPerMin} / min</span></div>
+    <div><strong>${String(v.longestSilenceSec).replace('.', ',')} s</strong><span>plus long silence · ${v.longPauses} de plus de 2 s</span></div>
+    <div><strong>${expr}</strong><span>variation du volume : ${String(v.variationDb).replace('.', ',')} dB (monotone sous 3, vivante au-dessus de 6)</span></div>
+    <div><strong>${v.level === 'low' ? 'Faible' : 'Correct'}</strong><span>volume moyen capté par le micro</span></div>
+  </div>
+  <p class="p-muted">Mesures locales du volume, rien n’est envoyé. La hauteur de la voix n’est pas mesurée.</p>`;
+}
+
+/** Plan de répétition ciblée : liste des slides à refaire et état du bouton. */
+export function renderRetryPlan(report) {
+  const plan = buildRetryPlan(report);
+  const btn = $('btn-cr-retry');
+  if (!$('cr-retry-text')) return plan;
+  if (report?.targeted) {
+    $('cr-retry-text').textContent = `Essai ciblé sur ${report.targets.length > 1 ? 'les slides' : 'la slide'} ${report.targets.map(i => i + 1).join(', ')}.`;
+  } else {
+    $('cr-retry-text').textContent = plan.length
+      ? `Ne refaites que ${plan.length > 1 ? `les slides ${plan.map(p => p.index + 1).join(' et ')}` : `la slide ${plan[0].index + 1}`}, puis comparez avant / après.`
+      : 'Aucune slide prioritaire à refaire sur cet essai.';
+  }
+  $('cr-retry-list').innerHTML = plan.map(p => `<li><span class="cr-snum">${String(p.index + 1).padStart(2, '0')}</span><span>${esc(report.slides[p.index]?.title || '')} <small class="cr-sub">${esc(p.why.join(' · '))}</small></span></li>`).join('');
+  if (btn) {
+    btn.classList.toggle('hidden', !plan.length);
+    btn.dataset.targets = plan.map(p => p.index).join(',');
+    btn.textContent = plan.length ? `Refaire ${plan.length > 1 ? `les slides ${plan.map(p => p.index + 1).join(' et ')}` : `la slide ${plan[0].index + 1}`}` : 'Refaire ces slides';
+  }
+  return plan;
+}
+
+/** Tableau avant / après d'une répétition ciblée. */
+export function renderCompare(rows) {
+  const box = $('cr-compare'); if (!box) return;
+  if (!rows || !rows.length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  const delta = (v, unit, higherBetter = true) => {
+    if (v === null || v === undefined) return '—';
+    if (v === 0) return '=';
+    const good = higherBetter ? v > 0 : v < 0;
+    return `<span class="${good ? 'cr-up' : 'cr-down'}">${v > 0 ? '+' : '−'}${Math.abs(v)}${unit}</span>`;
+  };
+  box.innerHTML = `<p class="field-label">Avant / après</p><table><thead><tr><th>Slide</th><th>Score</th><th>Message</th><th>Durée</th></tr></thead><tbody>${rows.map(r => `<tr>
+    <td><span class="cr-snum">${String(r.index + 1).padStart(2, '0')}</span> ${esc(r.title)}</td>
+    <td>${r.before.score ?? '—'} → ${r.after.score ?? '—'} ${delta(r.delta.score, '')}</td>
+    <td>${r.before.coverage ?? '—'} % → ${r.after.coverage ?? '—'} % ${delta(r.delta.coverage, ' pts')}</td>
+    <td>${formatDuration(r.before.sec || 0)} → ${formatDuration(r.after.sec || 0)}</td>
+  </tr>`).join('')}</tbody></table>`;
+  box.classList.remove('hidden');
+}
+
+/** Lecteurs audio par slide (URL d'objet en mémoire, session en cours uniquement). */
+export function renderCoachClips(clipUrls = new Map()) {
+  document.querySelectorAll('.cr-tr-audio').forEach(el => {
+    const urls = clipUrls.get(Number(el.dataset.audioIdx)) || [];
+    if (urls.length) {
+      el.innerHTML = urls.map((u, k) => `<div class="cr-audio-row">${urls.length > 1 ? `<small class="cr-sub">Passage ${k + 1}</small>` : ''}<audio controls preload="metadata" src="${esc(u)}"></audio></div>`).join('');
+    } else {
+      el.innerHTML = '';
+    }
+  });
+}
+
+/** Questions-réponses : affichage des questions et des zones de réponse. */
+export function renderQaQuestions(questions = []) {
+  const body = $('cr-qa-body'); if (!body) return;
+  if (!questions.length) { body.classList.add('hidden'); body.innerHTML = ''; $('cr-qa-actions')?.classList.add('hidden'); return; }
+  body.innerHTML = questions.map((q, i) => `<div class="cr-qa-item">
+    <p class="cr-qa-q"><span class="cr-snum">Q${i + 1}</span> ${esc(q)}</p>
+    <textarea id="cr-qa-answer-${i}" data-qa="${i}" placeholder="Votre réponse (dictée ou clavier)"></textarea>
+    <div class="cr-qa-row"><button type="button" class="btn btn-quiet btn-sm cr-qa-mic" data-qa-mic="${i}" data-icon="mic">Répondre à voix haute</button></div>
+  </div>`).join('');
+  body.classList.remove('hidden');
+  $('cr-qa-actions')?.classList.remove('hidden');
+  const res = $('cr-qa-result'); if (res) { res.classList.add('hidden'); res.innerHTML = ''; }
+}
+
+export function renderQaEvaluation(questions, answers, evaluation) {
+  const box = $('cr-qa-result'); if (!box) return;
+  if (!evaluation) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  box.innerHTML = `${evaluation.summary ? `<p><strong>Synthèse :</strong> ${esc(evaluation.summary)}</p>` : ''}${evaluation.items.map((it, i) => `<div class="cr-qa-item">
+    <p class="cr-qa-q"><span class="cr-snum">Q${i + 1}</span> ${esc(questions[i] || '')} <span class="cr-badge ${it.score >= 7 ? 'is-ok' : 'is-warn'}">${it.score} / 10</span></p>
+    <p>${esc(it.feedback)}</p>
+    ${it.better ? `<p class="cr-qa-better"><strong>Réponse plus percutante :</strong> ${esc(it.better)}</p>` : ''}
+  </div>`).join('')}`;
+  box.classList.remove('hidden');
 }
 
 export function renderGeminiAdvice(advice) {

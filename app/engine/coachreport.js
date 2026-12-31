@@ -2,6 +2,7 @@
  * Aucun chiffre inventé : tout vient des durées et transcriptions réelles.
  */
 import { analyzePitch, extractFillers } from '../coach.js';
+import { checkCoverage, analyzeVoice, analyzeVoiceAll, voiceLabel, VOICE_FPS } from './coachinsight.js';
 
 export const SLIDE_DURATION_MIN = 15;
 export const FILLER_CAPTURE_NOTE = 'Les hésitations brèves (« euh ») ne sont pas toujours captées par la reconnaissance vocale du navigateur : ce compteur peut sous-estimer.';
@@ -42,6 +43,14 @@ function buildStrengths(report) {
   const out = [];
   const spoken = slides.filter(s => s.words > 0);
   const visited = slides.filter(s => s.visited);
+  if (report.spokenWithContent > 0 && report.messagesPassed === report.spokenWithContent) {
+    out.push(`Message clé transmis sur ${report.spokenWithContent > 1 ? `les ${report.spokenWithContent} slides parlées` : 'la slide parlée'} : vos mots reprennent ceux de vos titres.`);
+  }
+  if (report.figuresTotal > 0 && report.figuresMissed.length === 0) {
+    out.push(`Tous les chiffres de vos slides ont été cités à l’oral (${report.figuresTotal}).`);
+  }
+  if (report.voice?.expressiveness === 'lively') out.push(`Voix vivante : votre volume varie de ${report.voice.variationDb} dB, ce qui donne du relief au propos.`);
+  if (report.voice && report.voice.pausesPerMin >= 4 && report.voice.pausesPerMin <= 14) out.push(`Pauses bien dosées : ${report.voice.pauses} pause${report.voice.pauses > 1 ? 's' : ''} marquée${report.voice.pauses > 1 ? 's' : ''}, l’auditoire a le temps d’absorber.`);
   const okDur = visited.filter(s => s.durationStatus === 'ok');
   const longDur = visited.filter(s => s.durationStatus === 'long');
   const shortDur = visited.filter(s => s.durationStatus === 'short');
@@ -86,7 +95,7 @@ function buildStrengths(report) {
   if (!out.length) {
     out.push(`Prise de parole mesurée sur ${spokenSlides} slide${spokenSlides > 1 ? 's' : ''} (${totalWords} mots en ${formatDuration(totalSec)}) : une base concrète pour progresser.`);
   }
-  return out.slice(0, 3);
+  return out.slice(0, 4);
 }
 
 function buildImprovements(report) {
@@ -97,6 +106,20 @@ function buildImprovements(report) {
       : 'Présentez au moins une slide à voix haute pour mesurer votre débit et détecter vos mots de remplissage.'];
   }
   const out = [];
+  const notPassed = slides.filter(s => s.coverage?.hasSpeech && !s.coverage.messageCovered);
+  if (notPassed.length) {
+    const s0 = notPassed[0];
+    const words = (s0.coverage.termsMissed || []).slice(0, 3).map(w => `« ${w} »`).join(', ');
+    out.push(`Message clé non transmis sur ${notPassed.length > 1 ? `${notPassed.length} slides (${slideListLabel(notPassed)})` : `la slide ${s0.index + 1}`} : dites explicitement l’idée du titre${words ? `, avec ${words}` : ''}.`);
+  }
+  if (report.figuresMissed?.length) {
+    const list = report.figuresMissed.slice(0, 3).map(f => `${f.figure} (slide ${f.slide})`).join(', ');
+    out.push(`Chiffre${report.figuresMissed.length > 1 ? 's' : ''} affiché${report.figuresMissed.length > 1 ? 's' : ''} mais jamais dit${report.figuresMissed.length > 1 ? 's' : ''} : ${list}. Un chiffre non prononcé passe inaperçu.`);
+  }
+  if (report.voice?.expressiveness === 'flat') out.push(`Voix monotone (variation de ${report.voice.variationDb} dB seulement) : montez le ton sur les mots clés et baissez-le avant un chiffre.`);
+  if (report.voice && report.voice.speechSec >= 20 && report.voice.pausesPerMin < 3) out.push(`Presque aucune pause (${report.voice.pauses} en ${formatDuration(report.voice.speechSec)} de parole) : marquez un silence d’une seconde après chaque idée.`);
+  if (report.voice?.longPauses >= 3) out.push(`${report.voice.longPauses} silences de plus de 2 secondes (le plus long : ${report.voice.longestSilenceSec} s) : préparez vos transitions entre slides.`);
+  if (report.voice?.level === 'low') out.push('Volume faible au micro : parlez plus fort ou rapprochez-vous, comme devant une salle.');
   const spoken = slides.filter(s => s.words > 0);
   const longSlides = slides.filter(s => s.durationStatus === 'long');
   const shortSlides = slides.filter(s => s.durationStatus === 'short');
@@ -148,7 +171,7 @@ function buildImprovements(report) {
   if (!out.length) {
     out.push('Aucun point faible majeur mesuré sur cet essai : enchaînez une nouvelle répétition pour confirmer cette régularité.');
   }
-  return out.slice(0, 3);
+  return out.slice(0, 4);
 }
 
 export function buildCoachReport({ slides = [], segments = [], projectTitle = '', date = '' } = {}) {
@@ -197,7 +220,10 @@ export function buildCoachReport({ slides = [], segments = [], projectTitle = ''
       else { wpmStatus = 'ok'; wpmLabel = 'Fluide'; }
     }
 
+    const coverage = checkCoverage(s || {}, transcript);
+    const voice = analyzeVoice(seg.voiceFrames || [], seg.fps || VOICE_FPS);
     return {
+      coverage, voice, voiceText: voiceLabel(voice),
       index,
       title: String(s?.title || '').replace(/\s*\n\s*/g, ' ').replace(/\s+/g, ' ').trim() || `Slide ${index + 1}`,
       elapsedSec, words: wordsCount, wpm, fillers: extracted.total, fillerCounts: extracted.counts,
@@ -213,6 +239,12 @@ export function buildCoachReport({ slides = [], segments = [], projectTitle = ''
   const avgWpm = totalWords > 0 && totalSec > 0 ? Math.round(totalWords / (totalSec / 60)) : null;
   const scored = spoken.filter(s => typeof s.score === 'number');
   const globalScore = scored.length ? Math.round(scored.reduce((a, s) => a + s.score, 0) / scored.length) : null;
+  const voice = analyzeVoiceAll(segs.map(g => g?.voiceFrames || []), VOICE_FPS);
+  const spokenCov = slideReports.filter(sr => sr.coverage.hasSpeech);
+  const coverageAvg = spokenCov.length ? Math.round(spokenCov.reduce((a, sr) => a + sr.coverage.coverage, 0) / spokenCov.length) : null;
+  const messagesPassed = spokenCov.filter(sr => sr.coverage.messageCovered).length;
+  const figuresMissed = spokenCov.flatMap(sr => sr.coverage.figuresMissed.map(f => ({ slide: sr.index + 1, figure: f })));
+  const figuresTotal = spokenCov.reduce((a, sr) => a + sr.coverage.figures.length, 0);
   const fillerSummary = [...fillerMap.values()].sort((a, b) => b.count - a.count || a.term.localeCompare(b.term, 'fr'));
 
   const base = {
@@ -221,7 +253,8 @@ export function buildCoachReport({ slides = [], segments = [], projectTitle = ''
     projectTitle: String(projectTitle || deck[0]?.title || 'Présentation').replace(/\s*\n\s*/g, ' ').trim().slice(0, 120),
     totalSec, totalWords, avgWpm, totalFillers, globalScore,
     totalSlides: slideReports.length, visitedSlides, spokenSlides: spoken.length,
-    slides: slideReports, fillerSummary
+    slides: slideReports, fillerSummary,
+    voice, coverageAvg, messagesPassed, spokenWithContent: spokenCov.length, figuresMissed, figuresTotal
   };
   return { ...base, strengths: buildStrengths(base), improvements: buildImprovements(base) };
 }
@@ -250,6 +283,9 @@ export function formatReportText(report, { progression = null, geminiAdvice = nu
     `- Score global : ${report.globalScore !== null ? `${report.globalScore} / 100` : '—'}${progression?.label ? ` (${progression.label})` : ''}`,
     `- Durée totale : ${formatDuration(report.totalSec)} (${report.visitedSlides} / ${report.totalSlides} slides répétées)`,
     `- Débit moyen : ${report.avgWpm !== null ? `${report.avgWpm} mots/min` : '—'} (${report.totalWords} mots)`,
+    `- Message transmis : ${report.spokenWithContent ? `${report.messagesPassed} / ${report.spokenWithContent} slides parlées (couverture ${report.coverageAvg} %)` : '—'}`,
+    `- Chiffres oubliés : ${report.figuresMissed?.length ? report.figuresMissed.map(f => `${f.figure} (slide ${f.slide})`).join(', ') : 'aucun'}`,
+    `- Voix : ${report.voice ? `${report.voice.pauses} pauses, variation ${report.voice.variationDb ?? '—'} dB, plus long silence ${report.voice.longestSilenceSec} s` : 'non mesurée'}`,
     `- Mots de remplissage détectés : ${report.totalFillers}`, `  (${FILLER_CAPTURE_NOTE})`, '',
     'POINTS FORTS', ...(report.strengths || []).map((t, i) => `${i + 1}. ${t}`), '',
     'AXES D’AMÉLIORATION', ...(report.improvements || []).map((t, i) => `${i + 1}. ${t}`), '',

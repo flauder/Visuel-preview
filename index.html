@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#f7f4ee">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://generativelanguage.googleapis.com https://api.openai.com https://api.pexels.com https://images.pexels.com https://image.pollinations.ai https://api.openverse.org https://commons.wikimedia.org https://upload.wikimedia.org; img-src 'self' data: blob: https:; font-src 'self'; worker-src 'self'; form-action 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://generativelanguage.googleapis.com https://api.openai.com https://api.pexels.com https://images.pexels.com https://image.pollinations.ai https://api.openverse.org https://commons.wikimedia.org https://upload.wikimedia.org; img-src 'self' data: blob: https:; font-src 'self'; worker-src 'self'; media-src 'self' blob:; form-action 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'self'">
 <title>Studio Exécutif — Direction artistique assistée</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/favicon-32.png" type="image/png">
@@ -628,6 +628,15 @@
             <button type="button" class="btn btn-ghost btn-sm hidden" id="btn-coach-open-report" data-icon="file-text">Voir le compte rendu</button>
           </div>
           <div id="coach-status" class="status-banner hidden" role="status" aria-live="polite"></div>
+          <div id="coach-target-banner" class="coach-target-banner hidden" role="status"></div>
+
+          <article class="coach-notes" id="coach-notes" aria-label="Fiche orateur">
+            <div class="coach-notes-head"><p class="field-label">Fiche orateur</p><span class="meta-count" id="coach-notes-target"></span></div>
+            <p class="coach-notes-msg" id="coach-notes-msg"></p>
+            <p class="coach-notes-sub" id="coach-notes-support"></p>
+            <ul class="coach-notes-points" id="coach-notes-points"></ul>
+            <p class="coach-notes-figs" id="coach-notes-figs"></p>
+          </article>
 
           <div class="kpi-strip">
             <div class="kpi-box"><strong id="kpi-time">0 s</strong><span>Durée</span></div>
@@ -635,6 +644,12 @@
             <div class="kpi-box" id="kpi-box-fillers"><strong id="kpi-fillers">0</strong><span>Tics</span></div>
             <div class="kpi-box" id="kpi-box-score"><strong id="kpi-score">—</strong><span>Score</span></div>
           </div>
+          <div class="coach-voice-meter" id="coach-voice-meter" aria-label="Niveau de la voix">
+            <span class="coach-voice-label">Voix</span>
+            <span class="coach-voice-track"><span class="coach-voice-fill" id="coach-voice-fill"></span></span>
+            <span class="coach-voice-state" id="coach-voice-state">Micro inactif</span>
+          </div>
+          <div class="coach-cover" id="coach-cover" aria-label="Contrôle du message en direct"></div>
 
           <div>
             <p class="field-label">Ce que vous venez de dire</p>
@@ -701,6 +716,29 @@
           </article>
         </section>
 
+        <section class="cr-card cr-retry" id="cr-retry-section" aria-labelledby="cr-retry-heading">
+          <div class="cr-sec-head">
+            <div>
+              <h3 id="cr-retry-heading" class="cr-h3">Répétition ciblée</h3>
+              <p class="p-muted" id="cr-retry-text"></p>
+            </div>
+            <button type="button" class="btn btn-accent btn-sm hidden" id="btn-cr-retry" data-icon="refresh-cw">Refaire ces slides</button>
+          </div>
+          <ul id="cr-retry-list" class="cr-retry-list"></ul>
+          <div id="cr-compare" class="cr-compare hidden"></div>
+        </section>
+
+        <section class="cr-two-col" aria-label="Message et voix">
+          <article class="cr-card" aria-labelledby="cr-message-heading">
+            <div class="cr-sec-head"><h3 id="cr-message-heading" class="cr-h3">Contrôle du message</h3><span class="meta-count" id="cr-message-count"></span></div>
+            <div id="cr-message-body"></div>
+          </article>
+          <article class="cr-card" aria-labelledby="cr-voice-heading">
+            <div class="cr-sec-head"><h3 id="cr-voice-heading" class="cr-h3">Analyse de la voix</h3><span class="meta-count" id="cr-voice-count"></span></div>
+            <div id="cr-voice-body"></div>
+          </article>
+        </section>
+
         <section class="cr-card" aria-labelledby="cr-slides-heading">
           <div class="cr-sec-head">
             <h3 id="cr-slides-heading" class="cr-h3">Détail par slide</h3>
@@ -709,7 +747,7 @@
           <div class="cr-table-wrap">
             <table class="cr-table">
               <thead>
-                <tr><th>Slide</th><th>Durée</th><th>Débit</th><th>Remplissage</th><th>Score</th><th>Repère</th></tr>
+                <tr><th>Slide</th><th>Durée</th><th>Débit</th><th>Remplissage</th><th>Message</th><th>Voix</th><th>Score</th><th>Repère</th></tr>
               </thead>
               <tbody id="cr-slides-body"></tbody>
             </table>
@@ -750,9 +788,23 @@
           <div id="cr-gemini-body" class="cr-gemini-body hidden"></div>
         </section>
 
+        <section id="cr-qa-section" class="cr-card cr-gemini hidden" aria-labelledby="cr-qa-heading">
+          <div class="cr-sec-head">
+            <div>
+              <h3 id="cr-qa-heading" class="cr-h3">Simulation questions-réponses</h3>
+              <p class="p-muted">Optionnel, avec Gemini : 3 questions de comité de direction sur votre présentation. Répondez à voix haute ou au clavier, puis faites évaluer vos réponses.</p>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-cr-qa" data-icon="message-circle">Préparer 3 questions</button>
+          </div>
+          <div id="cr-qa-status" class="status-banner hidden" role="status" aria-live="polite"></div>
+          <div id="cr-qa-body" class="cr-qa-body hidden"></div>
+          <div class="cr-qa-actions hidden" id="cr-qa-actions"><button type="button" class="btn btn-accent btn-sm" id="btn-cr-qa-eval" data-icon="check">Évaluer mes réponses</button></div>
+          <div id="cr-qa-result" class="cr-qa-result hidden"></div>
+        </section>
+
         <section class="cr-card" aria-labelledby="cr-transcript-heading">
           <div class="cr-sec-head">
-            <h3 id="cr-transcript-heading" class="cr-h3">Transcription complète par slide</h3>
+            <h3 id="cr-transcript-heading" class="cr-h3">Transcription et réécoute par slide</h3>
             <span class="meta-count" id="cr-words-total"></span>
           </div>
           <div id="cr-transcripts" class="cr-transcripts"></div>
