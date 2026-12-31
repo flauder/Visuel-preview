@@ -7,7 +7,8 @@ import { analyzePitch } from './coach.js';
 import { buildCoachReport, computeScoreProgression, formatReportText, validateGeminiCoachAdvice, durationBoundsFor } from './engine/coachreport.js';
 import { buildSpeakerNotes, compareRuns, validateQaQuestions, validateQaEvaluation } from './engine/coachinsight.js';
 import { createVoiceRecorder } from './coachaudio.js';
-import { applyExpertReview } from './engine/coachexpert.js';
+import { applyExpertReview, buildExpertReview } from './engine/coachexpert.js';
+import { verifyQuotes } from './engine/coachprompt.js';
 import { loadCoachHistory, saveCoachRun, clearCoachHistory, renderProgressionChart, renderCoachReport, renderGeminiAdvice, exportCoachReportPdf, syncCoachGeminiVisibility, renderCompare, renderCoachClips, renderQaQuestions, renderQaEvaluation } from './coachreport.js';
 import { exportPdf, exportPptx, exportPng, exportJson } from './exports.js';
 import { fitProjectFile, checkProjectFileSize, PROJECT_FORMAT } from './engine/projectfile.js';
@@ -602,6 +603,8 @@ function finishCoachSession({ stripCmd = false } = {}) {
     updateCoachNavButtons();
     updateOpenReportButton();
     openCoachReport(report, history);
+    // Analyse experte automatique : seulement si l'utilisateur l'a activée lui-même (consentement explicite)
+    if (!targets && coachGeminiAutoEnabled() && canUseCoachGemini() && report.totalWords >= 25) setTimeout(() => $('btn-coach-gemini')?.click(), 50);
     if (report.globalScore !== null) speak(`Répétition terminée. Score global : ${report.globalScore} sur 100.`, state.voiceReadout);
   } finally {
     coachFinishing = false;
@@ -2899,6 +2902,11 @@ $('btn-coach-rec').addEventListener('click', () => {
   if (coachDictation.isActive()) { finishCoachSession(); return; }
   startCoachRun();
 });
+function coachGeminiAutoEnabled() { try { return localStorage.getItem('studio.coachGeminiAuto') === '1'; } catch { return false; } }
+if ($('coach-gemini-auto')) {
+  $('coach-gemini-auto').checked = coachGeminiAutoEnabled();
+  $('coach-gemini-auto').addEventListener('change', e => { try { localStorage.setItem('studio.coachGeminiAuto', e.target.checked ? '1' : '0'); } catch { /* ignoré */ } });
+}
 // Enregistrement de la voix : désactivé par défaut (le second accès au micro peut dégrader la transcription)
 function coachAudioEnabled() { try { return localStorage.getItem('studio.coachAudio') === '1'; } catch { return false; } }
 if ($('coach-audio-opt')) {
@@ -2968,8 +2976,9 @@ $('btn-coach-gemini')?.addEventListener('click', async () => {
   coachGeminiAbort?.abort(); const ctl = new AbortController(); coachGeminiAbort = ctl;
   setStatus('cr-gemini-status', 'Le coach expert relit toute votre prise de parole…');
   try {
-    const raw = await generateCoachAdviceWithGemini(activeCoachReport, { audience: effectiveAudience(), objective: state.objective, tone: state.tone, signal: ctl.signal, slidesContent: state.slides });
-    const advice = validateGeminiCoachAdvice(raw, activeCoachReport.slides?.length || 50);
+    const localReview = activeCoachReport.targeted ? null : buildExpertReview(activeCoachReport, state.slides);
+    const raw = await generateCoachAdviceWithGemini(activeCoachReport, { audience: effectiveAudience(), objective: state.objective, tone: state.tone, signal: ctl.signal, slidesContent: state.slides, localReview });
+    const advice = verifyQuotes(validateGeminiCoachAdvice(raw, activeCoachReport.slides?.length || 50), activeCoachReport);
     if (!advice) { setStatus('cr-gemini-status', 'Réponse Gemini vide ou inexploitable : vos mesures locales restent intactes.', 'err'); return; }
     activeCoachGeminiAdvice = advice;
     renderGeminiAdvice(advice);

@@ -46,14 +46,14 @@ function displayedText(slide = {}) {
 const ANNOUNCE = /\b(reste a|une fois|voyons|passons|traduit|traduisons|concretement|est ce que|comment on|ce qui le distingue|ce qui distingue|a vous de jouer|venons en|regardons|maintenant|prochaine question|deuxieme|troisieme|derniere chose|pour finir|ce qui nous amene|autrement dit|les chiffres|place aux|cote chiffres|et sous|et dedans)\b/;
 const QUESTION = /\b(est ce que|comment|pourquoi|combien|quel|quelle|quels|quelles|qu est ce)\b/;
 const LOST = /\b(ou est ce que j en etais|ou j en etais|je ne sais plus|j ai perdu le fil|ou on en etait)\b/;
-const HOOK = /\b(retenez|si vous ne retenez|une seule chose|decision|trancher|tranche|vous demander|rapporte|enjeu|probleme|coute|perdez|gagnez|imaginez|la semaine derniere|hier|j ai demande|l autre jour|ce matin|l an dernier)\b/;
+const HOOK = /\b(retenez|retenir|a retenir|si vous ne retenez|une seule chose|decision|trancher|tranche|vous demander|rapporte|enjeu|probleme|coute|perdez|gagnez|imaginez|la semaine derniere|hier|j ai demande|l autre jour|ce matin|l an dernier)\b/;
 const DECISION_VERB = /\b(feu vert|valid\w*|oui|decid\w*|budget|lanc\w*|go|accord|j attends|je vous demande|nous demandons|engag\w*|signer|arbitr\w*)\b/;
 const DECISION_OBJ = /\b(pilote|test|essai|projet|service|equipe|perimetre|semaines?|mois|cas|processus|deploiement|boite|e mails|mails|client)\b/;
 const DEADLINE = /\b(lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre|d ici|avant|semaine prochaine|demain|fin du mois|des maintenant|cette semaine|aujourd hui|ce soir|dans \w+ (jours|semaines|mois))\b/;
 const ANTI_DECISION = /\b(pas d urgence|on a le temps|on verra|attendre de voir|pas forcement maintenant|rien ne presse|on peut attendre|tant pis)\b/;
 const HEDGE = /\b(je crois|je pense|peut etre|je ne sais pas|enfin j espere|a peu pres|avec des pincettes|pas encore chiffre|pas une etude|je dirais|il me semble|plus ou moins)\b/g;
 const DISCREDIT = /\b(pas une etude|avec des pincettes|pas encore chiffre|pas vraiment chiffre|a prendre avec|je ne garantis|pas scientifique)\b/g;
-const DIGRESS_MARK = /\b(d ailleurs|bref|on s en fiche|je ne vais pas rentrer dans le detail|chez moi|ma fille|mon fils|mes enfants|petite parenthese|au passage)\b/g;
+const DIGRESS_MARK = /\b(d ailleurs|bref|on s en fiche|je ne vais pas rentrer dans le detail|petite parenthese|parenthese|au passage|ca me rappelle|je referme|pour la petite histoire|rien a voir)\b/g;
 const FILLER = /\b(du coup|en fait|voila|euh|hein|genre|bah|ben|enfin bref|bon(?= (alors|donc|ben|bah|ok|voila|je|on|ca|euh|bref|enfin|il|tant|la))|^bon|^alors|quoi$)\b/g;
 const VAGUE = /\b(enormement|beaucoup|une bonne partie|tres raisonnable|plein de|a peu pres tous|pas mal|vraiment mieux)\b/;
 const KIND_BUDGET = k => (k === 'cover' ? [20, 30] : k === 'closing' ? [15, 30] : [25, 45]);
@@ -139,10 +139,18 @@ function analyzeSlide(slide, seg) {
   // Chiffres
   const figs = expectedFigures(slide);
   const nums = spokenNumbers(t);
-  const figsSaid = figs.filter(f => nums.has(f.value));
+  const approx = f => new RegExp(`(pres de|plus de|environ|presque|quasi|moins de)\\s+${f.value}`).test(norm(displayedText(slide)));
+  const figsSaid = figs.filter(f => nums.has(f.value) || [...nums].some(v => Math.abs(v - f.value) / Math.max(1, f.value) <= 0.1 && approx(f)) || (approx(f) && figs.some(g => g !== f && nums.has(g.value))));
   const pairs = chartPairs(slide);
   const pairsSaid = pairs.filter(p => nums.has(p.a) || nums.has(p.b));
   const vague = (figs.length || pairs.length) && VAGUE.test(n) && figsSaid.length === 0 && pairsSaid.length === 0;
+  // Chiffre faux : un nombre prononcé proche (±30 %) mais différent d'un chiffre affiché non cité
+  const wrong = [];
+  for (const f of figs.filter(f => !figsSaid.includes(f))) {
+    if (f.value < 2) continue;
+    const near = [...nums].find(v => v !== f.value && v > 0 && Math.abs(v - f.value) / f.value <= 0.3 && !figs.some(g => g.value === v));
+    if (near !== undefined) wrong.push({ said: near, shown: f.raw });
+  }
 
   // Digression : fenêtres de 15 mots sans aucun mot de la slide
   const deckWords = new Set(disp);
@@ -156,7 +164,7 @@ function analyzeSlide(slide, seg) {
   const fillerCount = (n.match(FILLER) || []).length;
   const hedges = (n.match(HEDGE) || []).length + 3 * (n.match(DISCREDIT) || []).length;
   const digressMarks = (n.match(DIGRESS_MARK) || []).length;
-  return { words: w.length, reading, overlap, messageFirst, figs, figsSaid, pairs, pairsSaid, vague, digressRate, fillerCount, hedges, digressMarks, lost: LOST.test(n) };
+  return { wrong, words: w.length, reading, overlap, messageFirst, figs, figsSaid, pairs, pairsSaid, vague, digressRate, fillerCount, hedges, digressMarks, lost: LOST.test(n) };
 }
 
 function transitionOk(prevSlide, prevT, curT) {
@@ -208,11 +216,22 @@ export function buildExpertReview(report, slides = []) {
   const parts = [DECISION_VERB.test(closeT), DECISION_OBJ.test(closeT), DEADLINE.test(closeT)];
   const got = parts.filter(Boolean).length;
   let closeScore = anti ? Math.min(2, [0, 3, 6, 10][got]) : [0, 3, 6, 10][got];
+  // Demande contraire à la slide de clôture (nombre de sites, mois…) : faute majeure
+  const closeShown = norm(displayedText(sl(last)));
+  const MONTHS = /\b(janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre)\b/g;
+  const shownMonths = closeShown.match(MONTHS) || [];
+  const saidMonths = closeT.match(MONTHS) || [];
+  const shownNums = [...spokenNumbers(closeShown)];
+  const saidNums = [...spokenNumbers(closeT)];
+  const contradicts = (shownMonths.length && saidMonths.length && !saidMonths.some(m => shownMonths.includes(m)))
+    || (shownNums.length && saidNums.length && !saidNums.some(v => shownNums.includes(v)) && shownNums.some(v => v < 100));
+  if (contradicts) closeScore = Math.min(closeScore, 4);
   if (!parts[0]) closeScore = Math.min(closeScore, 3);
   const missing = [!parts[0] && 'une décision attendue', !parts[1] && 'un périmètre précis', !parts[2] && 'une échéance'].filter(Boolean);
   criteria.push({
     id: 'close', label: 'La demande finale', score: clamp(closeScore),
-    evidence: anti ? `Vous désamorcez votre propre demande : « …${rawWords(rs[last].transcript).slice(-12).join(' ')} ».`
+    evidence: contradicts ? `Votre demande orale (« …${rawWords(rs[last].transcript).slice(-14).join(' ')} ») ne correspond pas à votre slide de clôture (« ${cleanTitle(sl(last).title)} ») : le comité ne saura pas quoi valider.`
+      : anti ? `Vous désamorcez votre propre demande : « …${rawWords(rs[last].transcript).slice(-12).join(' ')} ».`
       : !rs[last]?.transcript ? 'Vous n’avez rien dit sur la dernière slide.'
         : missing.length ? `Votre fin (« …${rawWords(rs[last].transcript).slice(-12).join(' ')} ») : il manque ${missing.length > 1 ? `${missing.slice(0, -1).join(', ')} et ${missing[missing.length - 1]}` : missing[0]}.`
           : 'Vous terminez sur une décision précise, un périmètre et une échéance.',
@@ -252,23 +271,28 @@ export function buildExpertReview(report, slides = []) {
       const a = A[i];
       need += a.figs.length; got2 += a.figsSaid.length;
       if (a.pairs.length) { need += 2; got2 += Math.min(2, a.pairsSaid.length); }
-      const miss = a.figs.filter(f => !a.figsSaid.includes(f)).map(f => f.raw);
+      const miss = a.figs.filter(f => !a.figsSaid.includes(f) && !a.wrong.some(x => x.shown === f.raw)).map(f => f.raw);
       if (a.pairs.length && a.pairsSaid.length < 2) miss.push(`les scores du graphique (${a.pairs.slice(0, 2).map(p => `${p.label} ${p.a} contre ${p.b}`).join(', ')})`);
-      if (miss.length) missed.push({ i, miss, vague: a.vague });
+      if (miss.length || a.wrong.length) missed.push({ i, miss, vague: a.vague });
     }
     const vagueS = missed.filter(m => m.vague);
+    const wrongS = withFig.flatMap(i => A[i].wrong.map(x => ({ i, ...x })));
+    got2 = Math.max(0, got2 - wrongS.length);
     criteria.push({
       id: 'proof', label: 'Les preuves chiffrées', score: clamp(need ? 10 * got2 / need : 10),
-      evidence: missed.length ? `${vagueS.length ? `Vous remplacez les chiffres par des adjectifs (« énormément », « très raisonnable »). ` : ''}Non cités : ${missed.slice(0, 3).map(m => `${m.miss.join(', ')} (slide ${m.i + 1})`).join(' ; ')}.` : 'Vos chiffres clés sont tous prononcés.',
+      evidence: wrongS.length ? `Chiffres faux : ${wrongS.slice(0, 3).map(x => `vous dites ${x.said}, la slide dit ${x.shown} (slide ${x.i + 1})`).join(' ; ')}. Un comité qui lit l’écran pendant que vous parlez le voit immédiatement.`
+        : missed.length ? `${vagueS.length ? `Vous remplacez les chiffres par des adjectifs (« énormément », « très raisonnable »). ` : ''}Non cités : ${missed.slice(0, 3).map(m => `${m.miss.join(', ')} (slide ${m.i + 1})`).join(' ; ')}.` : 'Vos chiffres clés sont tous prononcés.',
       advice: vagueS.length ? 'Remplacez chaque « énormément » par le nombre exact de la slide, puis marquez une seconde de silence.' : 'Un chiffre affiché mais non dit ne compte pas : prononcez-le, puis marquez une seconde de silence.'
     });
-    for (const m of missed) addFix(m.i, `Chiffre non cité : ${m.miss[0]}`);
+    for (const x of wrongS) addFix(x.i, `Chiffre faux : vous dites ${x.said}, la slide dit ${x.shown}`);
+    for (const m of missed) if (m.miss.length) addFix(m.i, `Chiffre non cité : ${m.miss[0]}`);
+    if (wrongS.length >= 2) blocking.push({ id: 'wrong', text: `Vos chiffres ne correspondent pas à vos slides (${wrongS.length} écarts, par exemple « ${wrongS[0].said} » au lieu de « ${wrongS[0].shown} ») : votre crédibilité tombe à la première question.` });
   }
 
   // 4. L'accroche (toujours la première slide)
   const open = norm(firstWords(rs[0]?.transcript || '', 40));
   const readsOpening = A[0]?.reading;
-  const hasHook = !readsOpening && (/\d/.test(open) || QUESTION.test(open) || HOOK.test(open));
+  const hasHook = !readsOpening && (/\d/.test(open) || [...spokenNumbers(open)].some(v => v > 1) || QUESTION.test(open) || HOOK.test(open));
   const weakStart = /^(bonjour|alors|bon|du coup|en fait|voila)\b/.test(open);
   criteria.push({
     id: 'hook', label: 'L’accroche', score: !open ? 0 : readsOpening ? 3 : hasHook && !weakStart ? 9 : hasHook ? 7 : weakStart ? 2 : 5,
@@ -280,10 +304,13 @@ export function buildExpertReview(report, slides = []) {
   // 5. Le fil (transitions, digressions, perte du fil)
   const pairsT = spokenIdx.filter(i => i > 0 && spokenIdx.includes(i - 1));
   const badT = pairsT.filter(i => !transitionOk(sl(i - 1), rs[i - 1].transcript, rs[i].transcript));
-  const digressing = spokenIdx.filter(i => i > 0 && i < last && A[i].words >= 30 && (A[i].digressRate > 0.4 || A[i].digressMarks >= 2));
+  // Digression : marqueurs explicites (parenthèse, « ça me rappelle »…) ou long passage hors sujet ; une histoire liée au sujet n'est pas une digression
+  const digressing = spokenIdx.filter(i => i > 0 && i < last && A[i].words >= 30 && (A[i].digressMarks >= 2 || (A[i].digressMarks >= 1 && A[i].digressRate > 0.4) || (A[i].digressRate > 0.6 && A[i].words >= 80)));
   const lostAt = spokenIdx.filter(i => A[i].lost);
-  let fil = pairsT.length ? 10 * (pairsT.length - badT.length) / pairsT.length : 8;
-  fil -= 2.5 * digressing.length + 3 * lostAt.length;
+  // Les transitions pèsent peu (détection imparfaite sur du texte transcrit) ; digressions et perte du fil pèsent lourd
+  let fil = pairsT.length ? 10 - 4 * badT.length / pairsT.length : 8;
+  // Une seule digression courte chez un bon orateur reste mineure ; plusieurs, c'est un défaut majeur
+  fil -= (digressing.length === 1 ? 1.5 : 2.5 * digressing.length) + 3 * lostAt.length;
   const filEv = [
     digressing.length ? `Vous digressez sur ${digressing.length > 1 ? `les slides ${digressing.map(i => i + 1).join(', ')}` : `la slide ${digressing[0] + 1}`} : une grande partie de ce que vous dites ne parle plus du sujet de la slide` : '',
     lostAt.length ? `vous perdez le fil (« où est-ce que j’en étais ») slide ${lostAt.map(i => i + 1).join(', ')}` : '',
@@ -319,6 +346,8 @@ export function buildExpertReview(report, slides = []) {
   if (wpm !== null && wpm > 170) { pace -= 3; pIssues.push(`débit de ${wpm} mots/min, trop rapide (repère 125 à 155)`); }
   if (wpm !== null && wpm < 110) { pace -= 2; pIssues.push(`débit de ${wpm} mots/min, trop lent`); }
   if (fillerRate > 3) { pace -= fillerRate > 6 ? 4 : 2; pIssues.push(`${fillers} tics (« du coup », « en fait », « voilà »…), soit ${Math.round(fillerRate)} par minute`); }
+  const terse = spokenIdx.filter(i => i > 0 && i < last && (rs[i].elapsedSec || 0) < 13 && A[i].words < 35);
+  if (terse.length >= 3) { pace -= 4; pIssues.push(`${terse.length} slides expédiées en moins de 13 s (slides ${terse.map(i => i + 1).join(', ')}) : vous donnez les faits sans expliquer ni convaincre, aucun exemple, aucune conséquence pour eux`); }
   const closeSec = rs[last]?.elapsedSec || 0;
   if (rs[last]?.transcript && closeSec < 10) { pace -= 1; pIssues.push(`clôture expédiée en ${closeSec} s`); }
   criteria.push({
@@ -338,7 +367,7 @@ export function buildExpertReview(report, slides = []) {
 
   // Verdict et phrase de tête (ordre de priorité fixe, pas « le critère le plus bas »)
   const avg = criteria.reduce((a, c) => a + c.score, 0) / criteria.length;
-  const ORDER = ['close', 'read', 'skip', 'digress', 'hedge'];
+  const ORDER = ['close', 'wrong', 'read', 'skip', 'digress', 'hedge'];
   blocking.sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id) + (ORDER.indexOf(a.id) < 0 ? 99 : 0));
   const level = blocking.length ? 'not' : avg >= 7.5 && criteria.every(c => c.score >= 6) ? 'ready' : avg >= 5.5 ? 'almost' : 'not';
   const verdict = level === 'ready' ? 'Prêt à présenter' : level === 'almost' ? 'Presque prêt' : 'Pas prêt';

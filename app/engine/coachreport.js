@@ -336,7 +336,10 @@ export function validateGeminiCoachAdvice(raw, slideCount = 50) {
     .map(f => ({ slide: Number.isInteger(Number(f.slide)) && Number(f.slide) >= 1 && Number(f.slide) <= Math.max(1, slideCount) ? Number(f.slide) : null,
       problem: cleanStr(f.problem, 200), quote: cleanStr(f.quote, 240), why: cleanStr(f.why, 300), rewrite: cleanStr(f.rewrite, 400) }))
     .filter(f => f.problem)
-    .slice(0, 6);
+    .slice(0, 5);
   const exercises = cleanArr(raw.exercises, 3);
-  return (!summary && !verdict && !faults.length && !delivery.length && !structure.length && !slideNotes.length) ? null : { verdict, summary, faults, exercises, delivery, structure, slideNotes };
+  const level = ['not', 'almost', 'ready'].includes(raw.level) ? raw.level : '';
+  const opening = cleanStr(raw.opening, 420);
+  const closing = cleanStr(raw.closing, 420);
+  return (!summary && !verdict && !faults.length && !delivery.length && !structure.length && !slideNotes.length) ? null : { level, verdict, summary, faults, opening, closing, exercises, delivery, structure, slideNotes };
 }

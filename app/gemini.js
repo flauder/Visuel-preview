@@ -3,6 +3,7 @@
  */
 
 import { normalizeDeckPayload, safeJsonParse, MAX_GENERATED_SLIDES } from './engine/normalize.js';
+import { buildCoachPayload, buildCoachPrompt } from './engine/coachprompt.js';
 import { isDuplicateCaption } from './engine/semantic.js';
 import { parseBrief } from './engine/brief.js';
 import { analyzeDeck } from './engine/narrative.js';
@@ -1059,35 +1060,9 @@ Autres pages du support : ${JSON.stringify((deckTitles || []).slice(0, 50))}`, {
 }
 
 /** Coach oral (étape 04) : conseils détaillés optionnels, uniquement sur clic explicite. */
-export async function generateCoachAdviceWithGemini(report, { audience = 'Dirigeants', objective = 'expliquer', tone = 'sobre', signal = null, fetchImpl = null, slidesContent = null } = {}) {
-  const payload = {
-    project: String(report?.projectTitle || '').slice(0, 120),
-    audience, objective, tone,
-    global: {
-      totalSec: report?.totalSec ?? 0, totalWords: report?.totalWords ?? 0, avgWpm: report?.avgWpm ?? null,
-      totalFillers: report?.totalFillers ?? 0, globalScore: report?.globalScore ?? null,
-      fillers: (report?.fillerSummary || []).slice(0, 10),
-      voice: report?.voice ? { pauses: report.voice.pauses, longestSilenceSec: report.voice.longestSilenceSec, variationDb: report.voice.variationDb, expressiveness: report.voice.expressiveness } : null
-    },
-    slides: (report?.slides || []).slice(0, 30).map(s => ({
-      n: s.index + 1, title: String(s.title || '').slice(0, 140), caption: String(slidesContent?.[s.index]?.caption || '').slice(0, 300),
-      elapsedSec: s.elapsedSec, wpm: s.wpm, fillers: s.fillers, durationStatus: s.durationStatus,
-      messageCovered: s.coverage?.hasSpeech ? s.coverage.messageCovered : null, figuresMissed: s.coverage?.figuresMissed || [],
-      transcript: String(s.transcript || '').slice(0, 2000)
-    }))
-  };
-  return geminiJson(`Tu es un coach expert de prise de parole pour dirigeants (comités de direction, conseils d'administration), formé à la communication exécutive : conclusion d'abord, une idée par slide, preuves chiffrées, demande claire à la fin.
-Tu analyses une répétition réelle pour le public « ${audience} », objectif « ${objective} », ton « ${tone} ». Pour chaque slide tu as son contenu (title, caption) et la transcription de ce que l'orateur a dit.
-Ta mission : dire franchement si l'orateur est prêt, ce qui ne va pas et comment le corriger. Pas de compliments vides, pas de ménagement : l'orateur veut progresser.
-Règles strictes :
-- Cite UNIQUEMENT des phrases réellement présentes dans la transcription (champ quote, copie exacte, 25 mots max). N'invente aucune mesure, aucun chiffre, aucune citation.
-- Dans rewrite, réécris ce qu'il aurait dû dire, à l'oral, en 2 phrases max, avec uniquement les faits des slides.
-- Classe les fautes de la plus coûteuse à la moins coûteuse (message flou, conclusion absente, chiffres oubliés, accroche faible, transitions, longueurs, tics).
-- La transcription vient d'une reconnaissance vocale : ne reproche pas la ponctuation ni les petites erreurs de mots.
-- Français impeccable, direct, sans emoji.
-Renvoie uniquement ce JSON :
-{"verdict":"Pas prêt | Presque prêt | Prêt à présenter, suivi d'une phrase qui dit pourquoi","summary":"Diagnostic en 2 phrases.","faults":[{"slide":1,"problem":"La faute en une phrase","quote":"phrase exacte dite","why":"Pourquoi cela affaiblit la présentation devant des dirigeants","rewrite":"Ce qu'il fallait dire"}],"exercises":["2 à 3 exercices concrets pour le prochain essai"],"delivery":["0 à 2 conseils voix et rythme fondés sur les mesures"],"structure":[],"slideNotes":[]}
-Données de répétition : ${JSON.stringify(payload)}`, { temperature: 0.4, fetchImpl, signal });
+export async function generateCoachAdviceWithGemini(report, { audience = 'Dirigeants', objective = 'expliquer', tone = 'sobre', signal = null, fetchImpl = null, slidesContent = null, localReview = null } = {}) {
+  const payload = buildCoachPayload(report, { slidesContent: slidesContent || [], audience, objective, tone, localReview });
+  return geminiJson(buildCoachPrompt(payload), { temperature: 0.35, fetchImpl, signal, timeoutMs: 60000 });
 }
 
 /** Simulation de comité : 3 questions difficiles tirées du contenu réel des slides (sur clic uniquement). */

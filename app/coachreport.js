@@ -402,6 +402,8 @@ export function renderGeminiAdvice(advice) {
     ${f.why ? `<p class="cr-crit-ev">${esc(f.why)}</p>` : ''}
     ${f.rewrite ? `<p class="cr-fix-model"><span>À dire</span> « ${esc(f.rewrite)} »</p>` : ''}
   </div>`).join('')}</div>`);
+  if (advice.opening) blocks.push(`<div class="cr-fix"><div class="cr-fix-head"><strong>Votre ouverture idéale</strong></div><p class="cr-fix-model"><span>À dire</span> « ${esc(advice.opening)} »</p></div>`);
+  if (advice.closing) blocks.push(`<div class="cr-fix"><div class="cr-fix-head"><strong>Votre conclusion idéale</strong></div><p class="cr-fix-model"><span>À dire</span> « ${esc(advice.closing)} »</p></div>`);
   if (advice.exercises?.length) blocks.push(`<div><p class="field-label">Exercices avant le prochain essai</p><ol class="da-tips">${advice.exercises.map(d => `<li>${esc(d)}</li>`).join('')}</ol></div>`);
   if (advice.delivery?.length) blocks.push(`<div><p class="field-label">Voix, rythme et pauses</p><ul class="da-tips">${advice.delivery.map(d => `<li>${esc(d)}</li>`).join('')}</ul></div>`);
   if (advice.structure?.length) blocks.push(`<div><p class="field-label">Clarté et transitions</p><ul class="da-tips">${advice.structure.map(d => `<li>${esc(d)}</li>`).join('')}</ul></div>`);
