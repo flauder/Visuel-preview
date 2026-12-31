@@ -17,7 +17,7 @@ function norm(s) {
   return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’']/g, ' ');
 }
 
-function stem(w) { return w.length > 6 ? w.slice(0, 6) : w; }
+function stem(w) { return w.length > 5 ? w.slice(0, 5) : w; }
 
 /** Texte de contenu d'une slide (titre, conclusion, colonnes, piliers, étapes, citation). */
 export function slideContentText(slide = {}) {
@@ -76,7 +76,7 @@ export function spokenNumbers(transcript) {
 
 /** Mots porteurs du message (titre et conclusion), sans mots outils. */
 export function keyTerms(text, max = 8) {
-  const words = norm(text).split(/[^a-z0-9]+/).filter(w => w.length >= 5 && !STOP.has(w) && !/^\d+$/.test(w));
+  const words = norm(text).split(/[^a-z0-9]+/).filter(w => w.length >= 4 && !STOP.has(w) && !/^\d+$/.test(w));
   const seen = new Set();
   const out = [];
   for (const w of words) {
@@ -92,7 +92,8 @@ export function keyTerms(text, max = 8) {
 /** Contrôle du message d'une slide : chiffres cités, mots clés repris, message passé ou non. */
 export function checkCoverage(slide = {}, transcript = '') {
   const said = norm(transcript);
-  const hasSpeech = said.trim().split(/\s+/).filter(Boolean).length >= 3;
+  // On ne juge le message que sur un vrai passage (12 mots) : en dessous, pas de verdict
+  const hasSpeech = said.trim().split(/\s+/).filter(Boolean).length >= 12;
   const figures = extractFigures([slide.title, slide.caption, slide.leftCol, slide.rightCol, ...(Array.isArray(slide.pillars) ? slide.pillars : [])].filter(Boolean).join(' '));
   const nums = spokenNumbers(transcript);
   const figuresSaid = figures.filter(f => nums.has(f.value));
@@ -103,7 +104,9 @@ export function checkCoverage(slide = {}, transcript = '') {
   const titleHit = titleTerms.filter(hit);
   const termsSaid = allTerms.filter(hit);
   const termsMissed = allTerms.filter(w => !hit(w));
-  const messageCovered = !hasSpeech ? false : titleTerms.length === 0 ? true : titleHit.length / titleTerms.length >= 0.5;
+  // Tolérant aux reformulations et aux erreurs de transcription : 1 mot clé du titre suffit sur un titre court
+  const need = titleTerms.length <= 3 ? 1 : Math.ceil(titleTerms.length * 0.4);
+  const messageCovered = !hasSpeech ? false : titleTerms.length === 0 ? true : titleHit.length >= need;
   const parts = [];
   if (titleTerms.length) parts.push(titleHit.length / titleTerms.length);
   if (allTerms.length) parts.push(termsSaid.length / allTerms.length);
@@ -209,7 +212,6 @@ export function buildRetryPlan(report, max = 3) {
     if (s.durationStatus === 'long') { w += 2; why.push('trop longue'); }
     if (s.durationStatus === 'short') { w += 1; why.push('trop courte'); }
     if (typeof s.score === 'number' && s.score < 70) { w += 1; why.push(`score ${s.score}/100`); }
-    if (s.voice?.expressiveness === 'flat') { w += 1; why.push('voix monotone'); }
     return { index: s.index, w, why };
   }).filter(x => x.w > 0).sort((a, b) => b.w - a.w || a.index - b.index).slice(0, max);
   return scored.sort((a, b) => a.index - b.index);

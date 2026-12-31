@@ -53,7 +53,7 @@ export function createVoiceRecorder() {
     async start(slideIndex) {
       try {
         if (!navigator.mediaDevices?.getUserMedia) return { ok: false, recording: false };
-        stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false } });
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true }) // réglages par défaut : ne pas dégrader la reconnaissance vocale de Chrome;
         const AC = window.AudioContext || window.webkitAudioContext;
         ctx = new AC();
         const src = ctx.createMediaStreamSource(stream);

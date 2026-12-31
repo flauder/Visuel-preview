@@ -4,7 +4,7 @@
  */
 import { FILLERS } from './coach.js';
 import { formatDuration, computeScoreProgression, formatReportText, FILLER_CAPTURE_NOTE } from './engine/coachreport.js';
-import { buildRetryPlan, voiceLabel } from './engine/coachinsight.js';
+import { buildRetryPlan } from './engine/coachinsight.js';
 import { loadScript, slugify } from './exports.js';
 
 export const COACH_HISTORY_KEY = 'studio.coachHistory';
@@ -242,7 +242,6 @@ export function renderCoachReport(report, history = [], { canUseGemini = false }
       <td class="cr-num ${wpmCls}">${s.wpm !== null ? `${s.wpm} <small class="cr-sub">m/min</small>` : '—'}</td>
       <td class="cr-num">${fl}</td>
       <td class="cr-num">${messageCell(s)}</td>
-      <td class="cr-num">${s.voice && s.voice.expressiveness !== 'none' ? esc(voiceLabel(s.voice)) : '—'}</td>
       <td class="cr-num">${s.score !== null ? `${s.score}/100` : '—'}</td>
       <td><span class="cr-badge ${badge}">${esc(s.durationLabel)}</span></td>
     </tr>`;
@@ -286,51 +285,27 @@ export function renderCoachReport(report, history = [], { canUseGemini = false }
     <div class="cr-tr-audio" data-audio-idx="${s.index}"></div>
   </div>`).join('');
 
-  renderMessageCard(report);
   renderVoiceCard(report);
   renderRetryPlan(report);
 }
 
 function messageCell(s) {
   const c = s.coverage;
-  if (!c || !c.hasSpeech) return '—';
+  if (!c || !c.hasSpeech) return s.words > 0 ? '<small class="cr-sub">trop court pour juger</small>' : '—';
   const miss = c.figuresMissed?.length ? ` <small class="cr-sub">oublié : ${c.figuresMissed.map(esc).join(', ')}</small>` : '';
-  return `<span class="cr-badge ${c.messageCovered ? 'is-ok' : 'is-warn'}">${c.messageCovered ? 'Passé' : 'Non passé'}</span> ${c.coverage} %${miss}`;
-}
-
-function renderMessageCard(report) {
-  const box = $('cr-message-body'); if (!box) return;
-  const spoken = (report.slides || []).filter(s => s.coverage?.hasSpeech);
-  $('cr-message-count').textContent = spoken.length ? `${report.messagesPassed ?? 0} / ${spoken.length} message${spoken.length > 1 ? 's' : ''} passé${(report.messagesPassed ?? 0) > 1 ? 's' : ''}` : '';
-  if (!spoken.length) { box.innerHTML = '<p class="p-muted">Aucune parole transcrite : le contrôle du message compare ce que vous dites au contenu de chaque slide.</p>'; return; }
-  box.innerHTML = `<p class="p-muted">Comparaison entre vos mots et le contenu de chaque slide (titre, chiffres, mots clés). Couverture moyenne : ${report.coverageAvg} %.</p>
-  <ul class="cr-msg-list">${spoken.map(s => {
-    const c = s.coverage;
-    const detail = [
-      c.figures.length ? `Chiffres dits : ${c.figuresSaid.length} / ${c.figures.length}${c.figuresMissed.length ? ` (oublié : ${c.figuresMissed.map(esc).join(', ')})` : ''}` : '',
-      !c.messageCovered && c.termsMissed.length ? `À dire : ${c.termsMissed.slice(0, 3).map(w => `« ${esc(w)} »`).join(', ')}` : ''
-    ].filter(Boolean).join(' · ');
-    return `<li><span class="cr-snum">${String(s.index + 1).padStart(2, '0')}</span><span>${esc(s.title)}${detail ? `<br><small class="cr-sub">${detail}</small>` : ''}</span><span class="cr-badge ${c.messageCovered ? 'is-ok' : 'is-warn'}">${c.coverage} %</span></li>`;
-  }).join('')}</ul>`;
+  return `<span class="cr-badge ${c.messageCovered ? 'is-ok' : 'is-warn'}">${c.messageCovered ? 'Passé' : 'Non passé'}</span>${miss}`;
 }
 
 function renderVoiceCard(report) {
-  const box = $('cr-voice-body'); if (!box) return;
+  const card = $('cr-voice-card'); const box = $('cr-voice-body'); if (!card || !box) return;
   const v = report.voice;
-  if (!v || v.expressiveness === 'none') {
-    $('cr-voice-count').textContent = '';
-    box.innerHTML = '<p class="p-muted">Voix non mesurée sur cet essai (micro refusé, indisponible, ou essai trop court). L’analyse lit uniquement le volume de votre voix, localement.</p>';
-    return;
-  }
-  const expr = v.expressiveness === 'flat' ? 'Monotone' : v.expressiveness === 'lively' ? 'Vivante' : 'Posée';
+  card.classList.toggle('hidden', !v);
+  if (!v) { box.innerHTML = ''; $('cr-voice-count').textContent = ''; return; }
   $('cr-voice-count').textContent = `${formatDuration(v.speechSec)} de parole`;
   box.innerHTML = `<div class="cr-voice-grid">
-    <div><strong>${v.pauses}</strong><span>pauses marquées (≥ 0,5 s) · ${v.pausesPerMin} / min</span></div>
+    <div><strong>${v.pauses}</strong><span>pauses marquées (≥ 0,5 s), soit ${v.pausesPerMin} par minute</span></div>
     <div><strong>${String(v.longestSilenceSec).replace('.', ',')} s</strong><span>plus long silence · ${v.longPauses} de plus de 2 s</span></div>
-    <div><strong>${expr}</strong><span>variation du volume : ${String(v.variationDb).replace('.', ',')} dB (monotone sous 3, vivante au-dessus de 6)</span></div>
-    <div><strong>${v.level === 'low' ? 'Faible' : 'Correct'}</strong><span>volume moyen capté par le micro</span></div>
-  </div>
-  <p class="p-muted">Mesures locales du volume, rien n’est envoyé. La hauteur de la voix n’est pas mesurée.</p>`;
+  </div>`;
 }
 
 /** Plan de répétition ciblée : liste des slides à refaire et état du bouton. */

@@ -5,7 +5,7 @@ import { generateQaQuestionsWithGemini, evaluateQaAnswersWithGemini, generateCoa
 import { renderSlideToCanvas, clearImgCache, THEMES, VISUAL_STYLES, FONT_STYLES, BG_TEXTURES, CORNER_STYLES, SLIDE_KINDS, getDefaultChartData, onFontFallback } from './renderer.js';
 import { analyzePitch } from './coach.js';
 import { buildCoachReport, computeScoreProgression, formatReportText, validateGeminiCoachAdvice, durationBoundsFor } from './engine/coachreport.js';
-import { buildSpeakerNotes, checkCoverage, compareRuns, validateQaQuestions, validateQaEvaluation } from './engine/coachinsight.js';
+import { buildSpeakerNotes, compareRuns, validateQaQuestions, validateQaEvaluation } from './engine/coachinsight.js';
 import { createVoiceRecorder } from './coachaudio.js';
 import { loadCoachHistory, saveCoachRun, clearCoachHistory, renderProgressionChart, renderCoachReport, renderGeminiAdvice, exportCoachReportPdf, syncCoachGeminiVisibility, renderCompare, renderCoachClips, renderQaQuestions, renderQaEvaluation } from './coachreport.js';
 import { exportPdf, exportPptx, exportPng, exportJson } from './exports.js';
@@ -689,6 +689,7 @@ function resetCoachForSlide() {
 const coachDictation = createDictation({
   continuous: true,
   onState: listening => {
+    $('coach-panel')?.classList.toggle('is-recording', listening);
     $('btn-coach-rec').classList.toggle('listening', listening);
     $('btn-coach-rec').textContent = listening ? 'Terminer l’essai' : 'Démarrer la répétition';
     $('btn-coach-rec').dataset.icon = listening ? 'square-stop' : 'mic';
@@ -749,14 +750,7 @@ function updateCoachMetrics() {
   const lvl = coachVoice?.active() ? coachVoice.level() : 0;
   if ($('coach-voice-fill')) $('coach-voice-fill').style.width = `${Math.min(100, Math.round(Math.sqrt(lvl) * 260))}%`;
   if ($('coach-voice-state')) $('coach-voice-state').textContent = !coachSession?.active ? 'Micro inactif' : !coachVoice?.active() ? 'Transcription seule' : lvl < 0.004 ? 'Silence' : lvl < 0.02 ? 'Voix faible' : 'Voix captée';
-  const box = $('coach-cover');
-  if (box) {
-    if (coachSession?.active && fullTranscript.trim()) {
-      const cov = checkCoverage(state.slides[state.active] || {}, fullTranscript);
-      box.innerHTML = [`<span class="cv-chip${cov.messageCovered ? ' is-ok' : ''}">${cov.messageCovered ? 'Message passé' : 'Message à dire'}</span>`,
-        ...cov.figures.map(f => `<span class="cv-chip${cov.figuresSaid.includes(f) ? ' is-ok' : ''}">${escapeHtml(f)}</span>`)].join('');
-    } else box.innerHTML = '';
-  }
+  $('coach-voice-meter')?.classList.toggle('hidden', !(coachSession?.active && coachVoice));
   return res;
 }
 
@@ -2881,8 +2875,9 @@ function startCoachRun(targets = null, baseline = null) {
   setStatus('coach-status', '');
   if (coachDictation.start('')) {
     updateCoachNavButtons(); updateOpenReportButton();
-    clearInterval(coachTimer); coachTimer = setInterval(updateCoachMetrics, 200);
+    clearInterval(coachTimer); coachTimer = setInterval(updateCoachMetrics, 500);
     const session = coachSession;
+    if (!coachAudioEnabled()) { renderCoachView(); return; }
     const rec = createVoiceRecorder();
     coachVoice = rec;
     rec.start(state.active).then(r => {
@@ -2899,6 +2894,12 @@ $('btn-coach-rec').addEventListener('click', () => {
   if (coachDictation.isActive()) { finishCoachSession(); return; }
   startCoachRun();
 });
+// Enregistrement de la voix : désactivé par défaut (le second accès au micro peut dégrader la transcription)
+function coachAudioEnabled() { try { return localStorage.getItem('studio.coachAudio') === '1'; } catch { return false; } }
+if ($('coach-audio-opt')) {
+  $('coach-audio-opt').checked = coachAudioEnabled();
+  $('coach-audio-opt').addEventListener('change', e => { try { localStorage.setItem('studio.coachAudio', e.target.checked ? '1' : '0'); } catch { /* ignoré */ } });
+}
 $('btn-cr-retry')?.addEventListener('click', () => {
   if (!activeCoachReport) return;
   const targets = String($('btn-cr-retry').dataset.targets || '').split(',').filter(Boolean).map(Number);

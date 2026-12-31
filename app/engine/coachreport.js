@@ -8,6 +8,9 @@ export const SLIDE_DURATION_MIN = 15;
 export const FILLER_CAPTURE_NOTE = 'Les hésitations brèves (« euh ») ne sont pas toujours captées par la reconnaissance vocale du navigateur : ce compteur peut sous-estimer.';
 /* Repères de durée selon le type de slide : une couverture ou une clôture se dit en quelques secondes. */
 const SHORT_KINDS = new Set(['cover', 'closing', 'quote', 'typo']);
+export const MIN_WORDS_RELIABLE = 12;
+export const MIN_SEC_RELIABLE = 8;
+
 export function durationBoundsFor(kind) {
   return SHORT_KINDS.has(kind) ? { min: 5, max: 30 } : { min: SLIDE_DURATION_MIN, max: SLIDE_DURATION_MAX };
 }
@@ -49,7 +52,6 @@ function buildStrengths(report) {
   if (report.figuresTotal > 0 && report.figuresMissed.length === 0) {
     out.push(`Tous les chiffres de vos slides ont été cités à l’oral (${report.figuresTotal}).`);
   }
-  if (report.voice?.expressiveness === 'lively') out.push(`Voix vivante : votre volume varie de ${report.voice.variationDb} dB, ce qui donne du relief au propos.`);
   if (report.voice && report.voice.pausesPerMin >= 4 && report.voice.pausesPerMin <= 14) out.push(`Pauses bien dosées : ${report.voice.pauses} pause${report.voice.pauses > 1 ? 's' : ''} marquée${report.voice.pauses > 1 ? 's' : ''}, l’auditoire a le temps d’absorber.`);
   const okDur = visited.filter(s => s.durationStatus === 'ok');
   const longDur = visited.filter(s => s.durationStatus === 'long');
@@ -116,10 +118,8 @@ function buildImprovements(report) {
     const list = report.figuresMissed.slice(0, 3).map(f => `${f.figure} (slide ${f.slide})`).join(', ');
     out.push(`Chiffre${report.figuresMissed.length > 1 ? 's' : ''} affiché${report.figuresMissed.length > 1 ? 's' : ''} mais jamais dit${report.figuresMissed.length > 1 ? 's' : ''} : ${list}. Un chiffre non prononcé passe inaperçu.`);
   }
-  if (report.voice?.expressiveness === 'flat') out.push(`Voix monotone (variation de ${report.voice.variationDb} dB seulement) : montez le ton sur les mots clés et baissez-le avant un chiffre.`);
   if (report.voice && report.voice.speechSec >= 20 && report.voice.pausesPerMin < 3) out.push(`Presque aucune pause (${report.voice.pauses} en ${formatDuration(report.voice.speechSec)} de parole) : marquez un silence d’une seconde après chaque idée.`);
   if (report.voice?.longPauses >= 3) out.push(`${report.voice.longPauses} silences de plus de 2 secondes (le plus long : ${report.voice.longestSilenceSec} s) : préparez vos transitions entre slides.`);
-  if (report.voice?.level === 'low') out.push('Volume faible au micro : parlez plus fort ou rapprochez-vous, comme devant une salle.');
   const spoken = slides.filter(s => s.words > 0);
   const longSlides = slides.filter(s => s.durationStatus === 'long');
   const shortSlides = slides.filter(s => s.durationStatus === 'short');
@@ -192,7 +192,8 @@ export function buildCoachReport({ slides = [], segments = [], projectTitle = ''
 
     let wpm = null;
     let score = null;
-    if (wordsCount > 0) {
+    // Débit et score seulement sur un passage assez long pour être fiable (sinon 2 s = « 330 mots/min »)
+    if (wordsCount >= MIN_WORDS_RELIABLE && elapsedSec >= MIN_SEC_RELIABLE) {
       const pitch = analyzePitch(transcript, elapsedSec);
       wpm = pitch.wpm;
       score = pitch.score;
@@ -239,7 +240,8 @@ export function buildCoachReport({ slides = [], segments = [], projectTitle = ''
   const avgWpm = totalWords > 0 && totalSec > 0 ? Math.round(totalWords / (totalSec / 60)) : null;
   const scored = spoken.filter(s => typeof s.score === 'number');
   const globalScore = scored.length ? Math.round(scored.reduce((a, s) => a + s.score, 0) / scored.length) : null;
-  const voice = analyzeVoiceAll(segs.map(g => g?.voiceFrames || []), VOICE_FPS);
+  const voiceRaw = analyzeVoiceAll(segs.map(g => g?.voiceFrames || []), VOICE_FPS);
+  const voice = voiceRaw && voiceRaw.speechSec >= 20 ? voiceRaw : null;
   const spokenCov = slideReports.filter(sr => sr.coverage.hasSpeech);
   const coverageAvg = spokenCov.length ? Math.round(spokenCov.reduce((a, sr) => a + sr.coverage.coverage, 0) / spokenCov.length) : null;
   const messagesPassed = spokenCov.filter(sr => sr.coverage.messageCovered).length;
@@ -285,7 +287,7 @@ export function formatReportText(report, { progression = null, geminiAdvice = nu
     `- Débit moyen : ${report.avgWpm !== null ? `${report.avgWpm} mots/min` : '—'} (${report.totalWords} mots)`,
     `- Message transmis : ${report.spokenWithContent ? `${report.messagesPassed} / ${report.spokenWithContent} slides parlées (couverture ${report.coverageAvg} %)` : '—'}`,
     `- Chiffres oubliés : ${report.figuresMissed?.length ? report.figuresMissed.map(f => `${f.figure} (slide ${f.slide})`).join(', ') : 'aucun'}`,
-    `- Voix : ${report.voice ? `${report.voice.pauses} pauses, variation ${report.voice.variationDb ?? '—'} dB, plus long silence ${report.voice.longestSilenceSec} s` : 'non mesurée'}`,
+    `- Pauses : ${report.voice ? `${report.voice.pauses} pauses, plus long silence ${report.voice.longestSilenceSec} s` : 'non mesurées'}`,
     `- Mots de remplissage détectés : ${report.totalFillers}`, `  (${FILLER_CAPTURE_NOTE})`, '',
     'POINTS FORTS', ...(report.strengths || []).map((t, i) => `${i + 1}. ${t}`), '',
     'AXES D’AMÉLIORATION', ...(report.improvements || []).map((t, i) => `${i + 1}. ${t}`), '',

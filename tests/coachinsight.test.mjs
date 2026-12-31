@@ -61,8 +61,8 @@ test('Compte rendu : couverture, chiffres oubliés et voix intégrés', () => {
   const r = buildCoachReport({
     slides,
     segments: [
-      { rawSec: 30, visited: true, transcripts: ['Le délai de rappel passe de 45 minutes à 12 minutes'], voiceFrames: frames([[1, 0.001], [10, 0.08], [1, 0.001], [10, 0.08]]) },
-      { rawSec: 20, visited: true, transcripts: ['merci à tous pour votre attention ce matin'] }
+      { rawSec: 30, visited: true, transcripts: ['Le délai de rappel passe de 45 minutes à 12 minutes grâce à la nouvelle organisation des équipes'], voiceFrames: frames([[1, 0.001], [10, 0.08], [1, 0.001], [10, 0.08]]) },
+      { rawSec: 20, visited: true, transcripts: ['merci à tous pour votre attention ce matin nous allons maintenant passer à la suite du programme'] }
     ],
     projectTitle: 'Test'
   });
@@ -74,6 +74,18 @@ test('Compte rendu : couverture, chiffres oubliés et voix intégrés', () => {
   assert.ok(r.voice && r.voice.pauses >= 1);
   const plan = buildRetryPlan(r);
   assert.deepEqual(plan.map(p => p.index), [0, 1]);
+});
+
+test('Passage trop court : ni débit ni verdict de message (pas de chiffres absurdes)', () => {
+  const r = buildCoachReport({ slides: [slide], segments: [{ rawSec: 2, visited: true, transcripts: ['Le délai de rappel baisse'] }], projectTitle: 'T' });
+  assert.equal(r.slides[0].wpm, null);
+  assert.equal(r.slides[0].coverage.hasSpeech, false);
+  assert.ok(!r.improvements.some(t => /non transmis/.test(t)));
+});
+
+test('Message reformulé : un mot clé du titre suffit sur un titre court', () => {
+  const c = checkCoverage({ title: 'Un chatbot répond. Un agent agit.' }, 'la différence est simple le chatbot se contente de répondre alors que l agent lui passe à l action');
+  assert.equal(c.messageCovered, true);
 });
 
 test('Répétition ciblée : comparaison avant / après', () => {

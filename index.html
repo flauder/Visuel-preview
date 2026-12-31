@@ -616,8 +616,8 @@
           </div>
         </div>
 
-        <div class="coach-panel stack-16">
-          <div>
+        <div class="coach-panel stack-16" id="coach-panel">
+          <div class="coach-intro">
             <p class="eyebrow">Étape 04 · Coach de présentation</p>
             <h2 class="h2-coach">Répétez à voix haute.</h2>
             <p class="p-muted">Chronomètre, débit en mots par minute, mots de remplissage (« du coup », « en fait », « euh » quand le micro les capte) et commande vocale « slide suivante ».</p>
@@ -626,6 +626,7 @@
           <div class="coach-rec-actions">
             <button type="button" class="btn btn-accent btn-lg" id="btn-coach-rec" data-icon="mic">Démarrer la répétition</button>
             <button type="button" class="btn btn-ghost btn-sm hidden" id="btn-coach-open-report" data-icon="file-text">Voir le compte rendu</button>
+            <label class="coach-opt"><input type="checkbox" id="coach-audio-opt"> Enregistrer ma voix pour la réécoute et les pauses <small>(peut gêner la transcription sur certains PC)</small></label>
           </div>
           <div id="coach-status" class="status-banner hidden" role="status" aria-live="polite"></div>
           <div id="coach-target-banner" class="coach-target-banner hidden" role="status"></div>
@@ -644,19 +645,18 @@
             <div class="kpi-box" id="kpi-box-fillers"><strong id="kpi-fillers">0</strong><span>Tics</span></div>
             <div class="kpi-box" id="kpi-box-score"><strong id="kpi-score">—</strong><span>Score</span></div>
           </div>
-          <div class="coach-voice-meter" id="coach-voice-meter" aria-label="Niveau de la voix">
+          <div class="coach-voice-meter hidden" id="coach-voice-meter" aria-label="Niveau de la voix">
             <span class="coach-voice-label">Voix</span>
             <span class="coach-voice-track"><span class="coach-voice-fill" id="coach-voice-fill"></span></span>
             <span class="coach-voice-state" id="coach-voice-state">Micro inactif</span>
           </div>
-          <div class="coach-cover" id="coach-cover" aria-label="Contrôle du message en direct"></div>
 
           <div>
             <p class="field-label">Ce que vous venez de dire</p>
             <div class="transcript-box" id="coach-transcript">Appuyez sur « Démarrer la répétition » et présentez cette page.</div>
           </div>
 
-          <div>
+          <div class="coach-tips-block">
             <p class="field-label">Retour du coach</p>
             <ul id="coach-tips" class="da-tips"></ul>
           </div>
@@ -728,16 +728,6 @@
           <div id="cr-compare" class="cr-compare hidden"></div>
         </section>
 
-        <section class="cr-two-col" aria-label="Message et voix">
-          <article class="cr-card" aria-labelledby="cr-message-heading">
-            <div class="cr-sec-head"><h3 id="cr-message-heading" class="cr-h3">Contrôle du message</h3><span class="meta-count" id="cr-message-count"></span></div>
-            <div id="cr-message-body"></div>
-          </article>
-          <article class="cr-card" aria-labelledby="cr-voice-heading">
-            <div class="cr-sec-head"><h3 id="cr-voice-heading" class="cr-h3">Analyse de la voix</h3><span class="meta-count" id="cr-voice-count"></span></div>
-            <div id="cr-voice-body"></div>
-          </article>
-        </section>
 
         <section class="cr-card" aria-labelledby="cr-slides-heading">
           <div class="cr-sec-head">
@@ -747,13 +737,19 @@
           <div class="cr-table-wrap">
             <table class="cr-table">
               <thead>
-                <tr><th>Slide</th><th>Durée</th><th>Débit</th><th>Remplissage</th><th>Message</th><th>Voix</th><th>Score</th><th>Repère</th></tr>
+                <tr><th>Slide</th><th>Durée</th><th>Débit</th><th>Remplissage</th><th>Message</th><th>Score</th><th>Repère</th></tr>
               </thead>
               <tbody id="cr-slides-body"></tbody>
             </table>
           </div>
         </section>
 
+        <details class="cr-more">
+        <summary class="cr-more-sum">Plus de détails : pauses, mots de remplissage, historique</summary>
+        <article class="cr-card hidden" id="cr-voice-card" aria-labelledby="cr-voice-heading">
+          <div class="cr-sec-head"><h3 id="cr-voice-heading" class="cr-h3">Pauses</h3><span class="meta-count" id="cr-voice-count"></span></div>
+          <div id="cr-voice-body"></div>
+        </article>
         <section class="cr-two-col cr-mid-grid">
           <article class="cr-card" aria-labelledby="cr-fillers-heading">
             <div class="cr-sec-head">
@@ -775,6 +771,7 @@
             <ul id="cr-history-list" class="cr-history-list"></ul>
           </article>
         </section>
+        </details>
 
         <section id="cr-gemini-section" class="cr-card cr-gemini hidden" aria-labelledby="cr-gemini-heading">
           <div class="cr-sec-head">
