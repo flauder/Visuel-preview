@@ -750,7 +750,7 @@ function updateCoachMetrics() {
   const prev = coachSession?.active ? coachSession.slides[state.active] : null;
   const elapsed = (prev ? prev.rawSec : 0) + (coachStart ? (Date.now() - coachStart) / 1000 : 0);
   const fullTranscript = [...(prev?.transcripts || []), coachTranscript].filter(Boolean).join(' ');
-  const res = analyzePitch(fullTranscript, elapsed);
+  const res = analyzePitch(fullTranscript, elapsed, { slide: state.slides[state.active] || null });
   $('kpi-time').textContent = `${res.elapsedSec} s`;
   $('kpi-wpm').textContent = res.wpm ? `${res.wpm}` : '—';
   $('kpi-fillers').textContent = String(res.fillers);
@@ -759,6 +759,13 @@ function updateCoachMetrics() {
   $('kpi-box-fillers').className = 'kpi-box' + (res.words && res.fillers === 0 ? ' good' : res.fillers > 2 ? ' warn' : '');
   if ($('kpi-box-score')) $('kpi-box-score').className = 'kpi-box' + (res.words ? (res.score >= 80 ? ' good' : res.score < 65 ? ' warn' : '') : '');
   $('coach-tips').innerHTML = res.tips.map(t => `<li>${escapeHtml(t)}</li>`).join('');
+  // Signal en direct (visible pendant l'essai) : hors sujet ou message pas encore dit
+  const alertEl = $('coach-live-alert');
+  if (alertEl) {
+    const txt = !coachSession?.active || !res.words ? '' : res.offTopic ? res.tips[0] : res.messageCovered === false ? res.tips[0] : res.messageCovered ? 'Message passé' : '';
+    alertEl.textContent = txt;
+    alertEl.className = `coach-live-alert${txt ? '' : ' hidden'}${res.offTopic ? ' is-off' : res.messageCovered ? ' is-ok' : ''}`;
+  }
   const lvl = coachVoice?.active() ? coachVoice.level() : 0;
   if ($('coach-voice-fill')) $('coach-voice-fill').style.width = `${Math.min(100, Math.round(Math.sqrt(lvl) * 260))}%`;
   if ($('coach-voice-state')) $('coach-voice-state').textContent = !coachSession?.active ? 'Micro inactif' : !coachVoice?.active() ? 'Transcription seule' : lvl < 0.004 ? 'Silence' : lvl < 0.02 ? 'Voix faible' : 'Voix captée';

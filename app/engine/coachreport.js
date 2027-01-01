@@ -194,7 +194,7 @@ export function buildCoachReport({ slides = [], segments = [], projectTitle = ''
     let score = null;
     // Débit et score seulement sur un passage assez long pour être fiable (sinon 2 s = « 330 mots/min »)
     if (wordsCount >= MIN_WORDS_RELIABLE && elapsedSec >= MIN_SEC_RELIABLE) {
-      const pitch = analyzePitch(transcript, elapsedSec);
+      const pitch = analyzePitch(transcript, elapsedSec, { slide: s || null });
       wpm = pitch.wpm;
       score = pitch.score;
     }

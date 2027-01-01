@@ -429,6 +429,8 @@ export function applyExpertReview(report, slides = []) {
     sl.coverage.messageCovered = !!p.messageFirst;
     sl.coverage.figuresMissed = p.figuresMissed;
     sl.coverage.reading = !!p.reading;
+    // Même règle que le score en direct : message non passé ou slide lue, score plafonné à 50
+    if (p.messageFirst === false && typeof sl.score === 'number') sl.score = Math.min(sl.score, 50);
   });
   report.retryPlan = ex.retryPlan;
   if (ex.closeTooShort) { const c = report.slides[ex.lastIndex]; c.durationStatus = 'short'; c.durationLabel = 'Trop courte (< 10 s)'; }

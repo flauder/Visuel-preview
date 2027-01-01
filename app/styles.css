@@ -1328,3 +1328,6 @@ html[data-ui="dark"] .cmdk-scope-btn[aria-pressed="true"]{background:var(--accen
 .fs-item[aria-pressed="true"]{background:var(--bg-2);border-color:var(--line)}
 @media (prefers-reduced-motion:reduce){.form-strip{animation:none}}
 .thread-box{display:grid;gap:6px;margin:14px 0 10px}.thread-box .p-muted{margin:0;font-size:12.5px}
+.coach-live-alert{margin:0;padding:8px 12px;font-size:13px;line-height:1.45;border-left:3px solid var(--warn);background:var(--bg-2);color:var(--ink)}
+.coach-live-alert.is-off{border-left-color:var(--err,#a4483b);color:var(--err,#a4483b)}
+.coach-live-alert.is-ok{border-left-color:var(--ok);color:var(--ok)}
