@@ -100,7 +100,7 @@ const state = {
   // Fil continu : une ligne traverse toutes les slides du carrousel (panorama)
   thread: 'off',
   // Traitement des photos : naturel ou bichromie noir et champagne
-  imageTreatment: 'none',
+  imageTreatment: 'duotone',
   corners: 'sharp',
   titleAlign: 'left',
   imagePreset: 'photo',
@@ -2884,7 +2884,7 @@ $('file-json').addEventListener('change', e => {
       state.fontStyle = FONT_STYLES.some(x => x.id === d.fontStyle) ? d.fontStyle : 'modern';
       state.bgTexture = BG_TEXTURES.some(x => x.id === d.bgTexture) ? d.bgTexture : 'solid';
       state.thread = d.thread === 'on' ? 'on' : 'off';
-      state.imageTreatment = d.imageTreatment === 'duotone' ? 'duotone' : 'none';
+      state.imageTreatment = d.imageTreatment === 'none' ? 'none' : 'duotone';
       state.corners = CORNER_STYLES.some(x => x.id === d.corners) ? d.corners : 'balanced';
       state.titleAlign = d.titleAlign === 'center' ? 'center' : 'left';
       state.format = d.format === '16:9' ? '16:9' : '4:5';

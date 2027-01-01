@@ -8,7 +8,7 @@ import { isDuplicateCaption } from './engine/semantic.js';
 import { ANTV_KINDS, getDiagramImage, parseItems } from './infographic.js';
 import { pickIcons, drawIcon } from './engine/icons.js';
 import { planEntryFor } from './engine/genvisual.js';
-import { drawGenerativeVisual, accentOnDark } from './genart.js';
+import { drawGenerativeVisual as drawGenerativeRaw, accentOnDark } from './genart.js';
 import { findContentBox } from './engine/crop.js';
 import { ensureFontsLoaded, applyFontsToContext, resolveFonts, failedFontFamilies } from './fonts.js';
 import { buildHitRegions, displayedList } from './engine/hitregions.js';
@@ -92,6 +92,27 @@ function cutoutImage(img, mask) {
   g.drawImage(mask, 0, 0, w, h);
   c._treated = true; c._box = img._box;
   return c;
+}
+
+/** Visuels génératifs : même bichromie que les photos (le support entier forme une série). */
+function drawGenerativeVisual(ctx, box, spec, T, opts) {
+  if (imageTreatment !== 'duotone' || typeof document === 'undefined' || !ctx.canvas) return drawGenerativeRaw(ctx, box, spec, T, opts);
+  const cw = ctx.canvas.width, ch = ctx.canvas.height;
+  const off = document.createElement('canvas'); off.width = cw; off.height = ch;
+  const g = off.getContext('2d');
+  g.setTransform(ctx.getTransform());
+  const res = drawGenerativeRaw(g, box, spec, T, opts);
+  const t = document.createElement('canvas'); t.width = cw; t.height = ch;
+  const h = t.getContext('2d');
+  h.drawImage(off, 0, 0);
+  h.globalCompositeOperation = 'saturation'; h.fillStyle = '#808080'; h.fillRect(0, 0, cw, ch);
+  h.globalCompositeOperation = 'color'; h.fillStyle = duoTheme?.mid || '#9a7a4c'; h.fillRect(0, 0, cw, ch);
+  h.globalCompositeOperation = 'soft-light'; h.globalAlpha = 0.4; h.fillStyle = duoTheme?.dark || '#15120f'; h.fillRect(0, 0, cw, ch);
+  h.globalAlpha = 0.06; h.globalCompositeOperation = 'overlay'; h.fillStyle = h.createPattern(duoGrainTile(), 'repeat'); h.fillRect(0, 0, cw, ch);
+  // Transparence d'origine conservée : seul le visuel est teinté, jamais le fond
+  h.globalAlpha = 1; h.globalCompositeOperation = 'destination-in'; h.drawImage(off, 0, 0);
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(t, 0, 0); ctx.restore();
+  return res;
 }
 
 /* Fil continu : boîtes de tous les textes dessinés (unités de la slide), pour que la ligne passe entre les mots. */
