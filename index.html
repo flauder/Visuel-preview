@@ -377,6 +377,16 @@
                 <textarea id="edit-quote" class="txt" rows="2" placeholder="Votre phrase clé ou citation…"></textarea>
               </div>
 
+              <div id="depth-wrap" class="depth-box hidden">
+                <p class="field-label">Titre derrière le sujet</p>
+                <p class="p-muted" id="depth-hint">Un mot géant passe derrière la personne de la photo, comme une couverture de magazine. Détourage local, rien n’est envoyé.</p>
+                <div class="depth-row">
+                  <input id="edit-depth-word" class="txt" type="text" maxlength="14" placeholder="Mot géant, ex. Décoller">
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-depth" data-icon="layers">Détourer</button>
+                  <button type="button" class="btn btn-quiet btn-sm hidden" id="btn-depth-off" data-icon="x">Retirer</button>
+                </div>
+                <div id="depth-status" class="status-banner hidden" role="status" aria-live="polite"></div>
+              </div>
               <div id="missing-box" class="missing-box">
                 <p class="field-label mb-8" id="missing-title">Éléments à ajouter sur cette slide</p>
                 <div class="shape-pills" id="missing-actions"></div>
@@ -531,6 +541,14 @@
               </div>
             </div>
 
+            <div class="thread-box">
+              <p class="field-label">Traitement des photos</p>
+              <p class="p-muted">La bichromie noir et champagne fait de photos disparates une série haut de gamme.</p>
+              <div class="shape-pills" id="imgtreat-pills">
+                <button type="button" class="shape-pill" data-imgtreat="none" aria-pressed="true">Naturel</button>
+                <button type="button" class="shape-pill" data-imgtreat="duotone" aria-pressed="false">Bichromie noir et champagne</button>
+              </div>
+            </div>
             <div class="thread-box">
               <p class="field-label">Fil continu · carrousel panoramique</p>
               <p class="p-muted">Une ligne traverse toutes les slides : chaque glissement révèle la suite.</p>

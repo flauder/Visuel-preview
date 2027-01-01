@@ -1,0 +1,2 @@
+MediaPipe Selfie Segmentation 0.1.1675465747 — Apache License 2.0 — https://github.com/google/mediapipe
+Utilisé localement pour détourer le sujet d’une photo (titre derrière le sujet). Aucun envoi réseau.

@@ -45,6 +45,55 @@ function recordText(ctx, id, text, x, y, maxW) {
     asc: (mt.fontBoundingBoxAscent ?? mt.actualBoundingBoxAscent) * k, desc: (mt.fontBoundingBoxDescent ?? mt.actualBoundingBoxDescent) * k
   });
 }
+/* Traitement des images (bichromie) et « titre derrière le sujet » : état du rendu en cours. */
+let imageTreatment = 'none';
+let duoTheme = null;
+let currentDepthMask = null;
+const treatedCache = new WeakMap();
+function duoGrainTile() {
+  if (duoGrainTile.c) return duoGrainTile.c;
+  const c = document.createElement('canvas'); c.width = c.height = 160;
+  const g = c.getContext('2d'); const d = g.createImageData(160, 160);
+  let x = 123456789;
+  for (let i = 0; i < d.data.length; i += 4) { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; const v = 128 + (((x >>> 0) % 96) - 48); d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; }
+  g.putImageData(d, 0, 0);
+  return (duoGrainTile.c = c);
+}
+/** Bichromie noir chaud et champagne (aucune lecture de pixels : compatible avec toute source d'image). */
+function treatedImage(img) {
+  if (!img || img._treated || typeof document === 'undefined') return img;
+  const key = `${duoTheme?.dark}|${duoTheme?.mid}`;
+  let byKey = treatedCache.get(img);
+  if (byKey?.has(key)) return byKey.get(key);
+  const w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
+  if (!w0 || !h0) return img;
+  const k = Math.min(1, 1800 / Math.max(w0, h0));
+  const c = document.createElement('canvas'); c.width = Math.round(w0 * k); c.height = Math.round(h0 * k);
+  const g = c.getContext('2d');
+  g.drawImage(img, 0, 0, c.width, c.height);
+  g.globalCompositeOperation = 'saturation'; g.fillStyle = '#808080'; g.fillRect(0, 0, c.width, c.height);
+  g.globalCompositeOperation = 'color'; g.fillStyle = duoTheme?.mid || '#9a7a4c'; g.fillRect(0, 0, c.width, c.height);
+  g.globalCompositeOperation = 'soft-light'; g.fillStyle = duoTheme?.dark || '#15120f'; g.globalAlpha = 0.45; g.fillRect(0, 0, c.width, c.height);
+  g.globalAlpha = 0.07; g.globalCompositeOperation = 'overlay'; g.fillStyle = g.createPattern(duoGrainTile(), 'repeat'); g.fillRect(0, 0, c.width, c.height);
+  g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+  c._treated = true; c._box = img._box;
+  if (!byKey) { byKey = new Map(); treatedCache.set(img, byKey); }
+  byKey.set(key, c);
+  return c;
+}
+/** Sujet détouré (même cadrage que la photo) : l'image, masquée par le masque alpha du détourage. */
+function cutoutImage(img, mask) {
+  const base = imageTreatment === 'duotone' ? treatedImage(img) : img;
+  const w = base.naturalWidth || base.width, h = base.naturalHeight || base.height;
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.drawImage(base, 0, 0, w, h);
+  g.globalCompositeOperation = 'destination-in';
+  g.drawImage(mask, 0, 0, w, h);
+  c._treated = true; c._box = img._box;
+  return c;
+}
+
 /* Fil continu : boîtes de tous les textes dessinés (unités de la slide), pour que la ligne passe entre les mots. */
 let threadRec = null;
 let threadScale = 1;
@@ -502,6 +551,7 @@ function drawPaperDepth(ctx, W, H, T) {
 }
 
 function drawCoverImage(ctx, img, x, y, w, h, radius = 0, focal = { fx: 0.5, fy: 0.5 }) {
+  if (imageTreatment === 'duotone' && img && !img._treated) img = treatedImage(img);
   ctx.save();
   roundRect(ctx, x, y, w, h, radius);
   ctx.clip();
@@ -2207,8 +2257,14 @@ function drawImmersivePhotoSlide(ctx, slide, preloadedImg, layout, T0, fontCfg, 
 
   // Image pleine page, traitement éditorial (voir treatPhoto) ; sans image : visuel génératif
   // composé dans la zone libre de texte (au-dessus du bloc, ou à droite en 16:9).
-  if (preloadedImg) drawCoverImage(ctx, preloadedImg, 0, 0, W, H, 0, layout.focal);
-  else {
+  if (preloadedImg) {
+    drawCoverImage(ctx, preloadedImg, 0, 0, W, H, 0, layout.focal);
+    // Titre derrière le sujet : mot géant, puis le sujet détouré redessiné par-dessus
+    if (currentDepthMask && slide.depthWord) {
+      drawDepthWord(ctx, String(slide.depthWord), W, H, isWide, fontCfg, weight, blockTop);
+      drawCoverImage(ctx, cutoutImage(preloadedImg, currentDepthMask), 0, 0, W, H, 0, layout.focal);
+    }
+  } else {
     const focus = isWide
       ? { x: Math.round(W * 0.56), y: 110, w: Math.round(W * 0.4), h: H - 200 }
       : (zoneTop
@@ -2608,6 +2664,9 @@ export async function renderSlideToCanvas(canvas, slideIn, index, total, meta = 
   const isWide = meta.format === '16:9';
   const needsImg = !NON_IMAGE_RENDER_KINDS.has(slide.kind) && !(isWide && slide.kind === 'closing') && !!slide.image;
   const preloadedImg = needsImg ? await loadImg(slide.image) : null;
+  // Le masque ne vaut que pour la photo détourée (une autre photo = pas de titre derrière le sujet)
+  const depthOk = slide.depthFor === `${String(slide.image || '').length}:${String(slide.image || '').slice(0, 48)}:${String(slide.image || '').slice(-48)}`;
+  const depthMaskImg = preloadedImg && slide.depthWord && slide.depthMask && depthOk ? await loadImg(slide.depthMask) : null;
   if (canvasRenderTokens.get(canvas) !== myToken) return false;
   if (meta.brandLogo && typeof meta.brandLogo === 'string') {
     const brandImg = await loadImg(meta.brandLogo);
@@ -2682,6 +2741,9 @@ export async function renderSlideToCanvas(canvas, slideIn, index, total, meta = 
     hitHide = null;
   }
   if (meta.thread && total > 1) { hookThreadText(ctx); threadRec = []; threadScale = scale; } else threadRec = null;
+  imageTreatment = meta.imageTreatment === 'duotone' ? 'duotone' : 'none';
+  duoTheme = { dark: T.bg || '#15120f', mid: meta.duoTint || '#9a7a4c' };
+  currentDepthMask = depthMaskImg;
   const done = () => {
     if (threadRec) { const boxes = threadRec; threadRec = null; drawThread(ctx, meta, T, W, H, index, total, isWide, boxes); }
     if (hitRec) hitStore.set(canvas, buildHitRegions(hitRec));
@@ -3270,5 +3332,26 @@ function drawThread(ctx, meta, T, W, H, index, total, isWide, boxes = []) {
     ctx.fillStyle = T.accent; ctx.beginPath(); ctx.arc(mx, my, isWide ? 5 : 6, 0, Math.PI * 2); ctx.fill();
     ctx.globalAlpha = 0.5; ctx.beginPath(); ctx.arc(mx, my, isWide ? 22 : 28, 0, Math.PI * 2); ctx.lineWidth = 1.5; ctx.stroke(); ctx.globalAlpha = 1;
   }
+  ctx.restore();
+}
+
+function drawDepthWord(ctx, word, W, H, isWide, fontCfg, weight, blockTop) {
+  const w = word.trim().slice(0, 14);
+  if (!w) return;
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  const font = fontCfg.titleFont;
+  let size = isWide ? 300 : 330;
+  try { ctx.letterSpacing = `${-Math.round(size * 0.015)}px`; } catch { /* navigateur ancien */ }
+  ctx.font = `${weight} ${size}px ${font}`;
+  const maxW = W * 0.9;
+  while (ctx.measureText(w).width > maxW && size > 120) { size -= 10; ctx.font = `${weight} ${size}px ${font}`; try { ctx.letterSpacing = `${-Math.round(size * 0.015)}px`; } catch { /* */ } }
+  // Au tiers supérieur, au-dessus du bloc de texte
+  const base = Math.min(blockTop - 40, Math.round(H * (isWide ? 0.5 : 0.46)));
+  ctx.fillStyle = 'rgba(244,236,218,0.96)';
+  ctx.shadowColor = 'rgba(0,0,0,0.25)';
+  ctx.shadowBlur = 24;
+  ctx.fillText(w, W / 2, Math.max(size * 0.9 + 110, base));
   ctx.restore();
 }

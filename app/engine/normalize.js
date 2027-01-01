@@ -141,6 +141,10 @@ export function normalizeSlide(raw) {
     out.conceptChosen = { index: Number.isInteger(idx) && idx >= 0 && idx < MAX_CONCEPTS ? idx : 0 };
     if (typeof s.conceptChosen.chosenBy === 'string') out.conceptChosen.chosenBy = s.conceptChosen.chosenBy.slice(0, 16);
   }
+  // Titre derrière le sujet : mot géant (court) et masque de détourage (PNG en data URL, contrôlé comme une image)
+  if (typeof s.depthWord === 'string' && s.depthWord.trim()) out.depthWord = s.depthWord.trim().slice(0, 14);
+  if (typeof s.depthFor === 'string' && s.depthFor.length <= 120) out.depthFor = s.depthFor;
+  if (typeof s.depthMask === 'string' && /^data:image\/png;base64,/i.test(s.depthMask) && !checkDataUrlLimits(s.depthMask)) out.depthMask = s.depthMask;
   const layout = normalizeLayout(s.layout);
   if (layout) out.layout = layout;
   const imageMeta = normalizeImageMeta(s.imageMeta);

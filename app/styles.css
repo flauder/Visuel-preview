@@ -1331,3 +1331,8 @@ html[data-ui="dark"] .cmdk-scope-btn[aria-pressed="true"]{background:var(--accen
 .coach-live-alert{margin:0;padding:8px 12px;font-size:13px;line-height:1.45;border-left:3px solid var(--warn);background:var(--bg-2);color:var(--ink)}
 .coach-live-alert.is-off{border-left-color:var(--err,#a4483b);color:var(--err,#a4483b)}
 .coach-live-alert.is-ok{border-left-color:var(--ok);color:var(--ok)}
+.seg-frame{position:fixed;width:1px;height:1px;left:-10px;top:-10px;border:0;opacity:0;pointer-events:none}
+.depth-box{display:grid;gap:6px;border-top:1px solid var(--line);padding-top:12px;margin-top:4px}
+.depth-box .p-muted{margin:0;font-size:12.5px}
+.depth-row{display:flex;gap:8px;align-items:center}
+.depth-row .txt{flex:1;min-width:0}

@@ -8,7 +8,7 @@ import { restoreDeckLists, createHistory } from './slideadd.js';
 
 /** Réglages du support enregistrés avec chaque état. */
 export const SETTINGS_KEYS = Object.freeze([
-  'universeId', 'themeId', 'customPalette', 'visualStyle', 'fontStyle', 'bgTexture', 'corners', 'titleAlign',
+  'universeId', 'themeId', 'customPalette', 'visualStyle', 'fontStyle', 'bgTexture', 'corners', 'titleAlign', 'thread', 'imageTreatment',
   'fontPair', 'format', 'imagePreset'
 ]);
 

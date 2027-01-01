@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<!-- Page isolée, chargée en iframe invisible : seule page du Studio autorisée à exécuter du WebAssembly
+     ('wasm-unsafe-eval' n'autorise que la compilation WebAssembly, jamais eval ni le script inline).
+     Elle détoure localement le sujet d'une photo (MediaPipe Selfie Segmentation) ; aucune donnée ne quitte le navigateur. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; img-src 'self' data: blob:; worker-src 'self' blob:; style-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<title>Détourage</title>
+<script src="./vendor/mediapipe/selfie_segmentation.js"></script>
+<script src="./app/segmentframe.js"></script>
+</head><body></body></html>

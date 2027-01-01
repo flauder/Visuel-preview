@@ -17,6 +17,7 @@ import { normalizeSlide, normalizeDiagnostic, normalizeDeckPayload, normalizePro
 import { applyToAllDirections, syncTextAcross, contentSnapshot, contentDiff, CONTENT_FIELDS } from './engine/dirsync.js';
 import { blankSlideOf } from './engine/slideoptim.js';
 import { initOptimUI } from './optimui.js';
+import { detectSubject, suggestDepthWord } from './depth.js';
 import { checkImageLimits, checkDataUrlLimits, MAX_IMAGE_BYTES } from './engine/imgheader.js';
 import { preloadLexicon, hashSlideText, getLexicon } from './engine/semantic.js';
 import { initImports, prepareAnalysis, withDataSlides, placePhotos, renderGallery, renderSourceList, resetImports } from './importui.js';
@@ -98,6 +99,8 @@ const state = {
   bgTexture: 'solid',
   // Fil continu : une ligne traverse toutes les slides du carrousel (panorama)
   thread: 'off',
+  // Traitement des photos : naturel ou bichromie noir et champagne
+  imageTreatment: 'none',
   corners: 'sharp',
   titleAlign: 'left',
   imagePreset: 'photo',
@@ -189,6 +192,7 @@ const meta = (slides = state.slides) => ({
   fontStyle: state.fontStyle,
   bgTexture: state.bgTexture,
   thread: state.thread === 'on',
+  imageTreatment: state.imageTreatment === 'duotone' ? 'duotone' : 'none',
   corners: state.corners,
   titleAlign: state.titleAlign,
   brandLogo: state.universeId === 'marque' ? (state.brandLogo || '') : '',
@@ -312,6 +316,7 @@ function syncDesignPills() {
   $('texture-pills')?.querySelectorAll('.shape-pill').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.texture === state.bgTexture)));
   $('corner-pills')?.querySelectorAll('.shape-pill').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.corner === state.corners)));
   $('align-pills')?.querySelectorAll('.shape-pill').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.align === state.titleAlign)));
+  $('imgtreat-pills')?.querySelectorAll('.shape-pill').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.imgtreat === (state.imageTreatment === 'duotone' ? 'duotone' : 'none'))));
   $('thread-pills')?.querySelectorAll('.shape-pill').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.thread === (state.thread === 'on' ? 'on' : 'off'))));
   syncUniverseCards();
 }
@@ -1072,7 +1077,57 @@ function syncSlideEditors(s) {
   if (isQuote && $('edit-quote')) {
     $('edit-quote').value = s.quote || '';
   }
+  syncDepthPanel(s);
 }
+
+/* ---- Titre derrière le sujet (photo pleine page ou couverture avec photo) ---- */
+const depthKey = src => `${String(src || '').length}:${String(src || '').slice(0, 48)}:${String(src || '').slice(-48)}`;
+function depthEligible(s) { return !!(s && s.image && (s.kind === 'photo' || s.kind === 'cover')); }
+function syncDepthPanel(s) {
+  const ok = depthEligible(s);
+  $('depth-wrap')?.classList.toggle('hidden', !ok);
+  if (!ok) return;
+  const has = !!(s.depthMask && s.depthFor === depthKey(s.image));
+  if (document.activeElement !== $('edit-depth-word')) $('edit-depth-word').value = s.depthWord || '';
+  $('btn-depth-off')?.classList.toggle('hidden', !has);
+  $('btn-depth').textContent = has ? 'Détourer à nouveau' : 'Détourer';
+}
+$('edit-depth-word')?.addEventListener('input', () => {
+  const s = state.slides[state.active]; if (!s) return;
+  noteTypingBurst(`${state.active}:depth`, 'saisie du mot géant');
+  s.depthWord = $('edit-depth-word').value.trim().slice(0, 14);
+  paintSlideLive(); queueThumbLater(state.active, 250); saveLocal();
+});
+$('edit-depth-word')?.addEventListener('focusout', closeTypingBurst);
+$('btn-depth')?.addEventListener('click', async () => {
+  const idx = state.active; const s = state.slides[idx];
+  if (!depthEligible(s)) return;
+  const btn = $('btn-depth'); if (btn.disabled) return;
+  btn.disabled = true;
+  setStatus('depth-status', 'Détourage du sujet en cours (local, quelques secondes)…');
+  try {
+    const res = await detectSubject(s.image);
+    if (state.slides[idx] !== s) return;
+    pushUndo('titre derrière le sujet');
+    if (!s.depthWord) s.depthWord = suggestDepthWord(s.title) || 'Titre';
+    s.depthMask = res.mask;
+    s.depthFor = depthKey(s.image);
+    syncDepthPanel(s);
+    await paintMain(s, idx, state.slides.length, meta());
+    queueThumbs([idx]); saveLocal();
+    setStatus('depth-status', `Sujet détouré : « ${s.depthWord} » passe derrière. Modifiez le mot si besoin.`, 'ok');
+  } catch (e) {
+    setStatus('depth-status', e?.message || 'Détourage impossible sur cette photo.', 'err');
+  } finally { btn.disabled = false; }
+});
+$('btn-depth-off')?.addEventListener('click', async () => {
+  const s = state.slides[state.active]; if (!s) return;
+  pushUndo('retrait du titre derrière le sujet');
+  delete s.depthMask; delete s.depthFor; delete s.depthWord;
+  syncDepthPanel(s);
+  setStatus('depth-status', '');
+  await paintMain(s, state.active, state.slides.length, meta()); queueThumbs([state.active]); saveLocal();
+});
 
 /* ---------- Cartes des 3 directions : recalculées seulement si leur contenu change ET si elles sont visibles ---------- */
 let dirCardsToken = 0;
@@ -2187,7 +2242,7 @@ $('vstyle-pills').addEventListener('click', async e => {
   setStatus('stage3-status', `Habillage graphique : ${lbl}.`, 'ok');
 });
 
-const DESIGN_LABELS = { thread: 'fil continu', fontStyle: 'changement de style de titre', bgTexture: 'changement de texture', corners: 'changement des angles', titleAlign: 'changement d’alignement' };
+const DESIGN_LABELS = { imageTreatment: 'traitement des photos', thread: 'fil continu', fontStyle: 'changement de style de titre', bgTexture: 'changement de texture', corners: 'changement des angles', titleAlign: 'changement d’alignement' };
 function bindDesignGroup(id, attr, prop) {
   $(id)?.addEventListener('click', async e => {
     const b = e.target.closest('.shape-pill');
@@ -2204,6 +2259,7 @@ bindDesignGroup('texture-pills', 'texture', 'bgTexture');
 bindDesignGroup('corner-pills', 'corner', 'corners');
 bindDesignGroup('align-pills', 'align', 'titleAlign');
 bindDesignGroup('thread-pills', 'thread', 'thread');
+bindDesignGroup('imgtreat-pills', 'imgtreat', 'imageTreatment');
 
 // Free photo art direction preset
 $('preset-pills').addEventListener('click', e => {
@@ -2756,6 +2812,7 @@ function buildProjectFile() {
   fontStyle: state.fontStyle,
   bgTexture: state.bgTexture,
   thread: state.thread,
+  imageTreatment: state.imageTreatment,
   corners: state.corners,
   titleAlign: state.titleAlign,
   format: state.format,
@@ -2827,6 +2884,7 @@ $('file-json').addEventListener('change', e => {
       state.fontStyle = FONT_STYLES.some(x => x.id === d.fontStyle) ? d.fontStyle : 'modern';
       state.bgTexture = BG_TEXTURES.some(x => x.id === d.bgTexture) ? d.bgTexture : 'solid';
       state.thread = d.thread === 'on' ? 'on' : 'off';
+      state.imageTreatment = d.imageTreatment === 'duotone' ? 'duotone' : 'none';
       state.corners = CORNER_STYLES.some(x => x.id === d.corners) ? d.corners : 'balanced';
       state.titleAlign = d.titleAlign === 'center' ? 'center' : 'left';
       state.format = d.format === '16:9' ? '16:9' : '4:5';
@@ -4749,6 +4807,7 @@ function paletteCommands() {
   const r = undoHistory.peekRedo();
   const cmds = [
     { id: 'slide-new', group: 'Slide', label: 'Nouvelle slide après celle-ci', icon: 'plus', keywords: ['ajouter', 'page', 'inserer'], run: () => railApply({ type: 'insert', at: i + 1 }) },
+    { id: 'deck-duotone', group: 'Support', label: state.imageTreatment === 'duotone' ? 'Photos au naturel' : 'Photos en bichromie noir et champagne', icon: 'image', keywords: ['bichromie', 'duotone', 'photos', 'noir', 'champagne', 'traitement', 'sepia'], run: () => document.querySelector(`#imgtreat-pills [data-imgtreat="${state.imageTreatment === 'duotone' ? 'none' : 'duotone'}"]`)?.click() },
     { id: 'deck-thread', group: 'Support', label: state.thread === 'on' ? 'Retirer le fil continu entre les slides' : 'Fil continu : une ligne traverse tout le carrousel', icon: 'route', keywords: ['panorama', 'carrousel', 'ligne', 'continu', 'fil'], run: () => document.querySelector(`#thread-pills [data-thread="${state.thread === 'on' ? 'off' : 'on'}"]`)?.click() },
     { id: 'slide-optimize', group: 'Slide', label: 'Optimiser cette slide', icon: 'sparkles', shortcut: 'Alt O', keywords: ['ameliorer', 'alleger', 'raccourcir', 'clarifier', 'optimiser'], run: () => optimUI.openOptim() },
     { id: 'deck-audit', group: 'Support', label: 'Contrôler tout le support', icon: 'shield-check', keywords: ['verifier', 'audit', 'optimiser', 'deck', 'presentation'], run: () => optimUI.openAudit() },
