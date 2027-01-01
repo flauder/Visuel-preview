@@ -135,8 +135,12 @@ export const FREE_BANK_MIN_SCORE = 0.8;
 export const PEXELS_MIN_SCORE = 0.3;
 
 /** Seuil de pertinence selon la banque utilisée. */
-export function bankThreshold({ hasPexels = false } = {}) {
-  return hasPexels ? PEXELS_MIN_SCORE : FREE_BANK_MIN_SCORE;
+/* En bichromie, la photo est retraitée (noir et champagne) : une photo libre moins littérale reste
+ * élégante et cohérente avec le support. Le nom concret principal reste exigé dans ses métadonnées. */
+export const DUOTONE_FREE_MIN_SCORE = 0.6;
+export function bankThreshold({ hasPexels = false, duotone = false } = {}) {
+  if (hasPexels) return PEXELS_MIN_SCORE;
+  return duotone ? DUOTONE_FREE_MIN_SCORE : FREE_BANK_MIN_SCORE;
 }
 
 /**

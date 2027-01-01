@@ -16,6 +16,7 @@ import { saveProjectState, loadProjectState, compressImageDataUrl, resolvePendin
 import { normalizeSlide, normalizeDiagnostic, normalizeDeckPayload, normalizeProject, normalizePalette, safeJsonParse, MAX_IMPORTED_SLIDES, VALID_KINDS } from './engine/normalize.js';
 import { applyToAllDirections, syncTextAcross, contentSnapshot, contentDiff, CONTENT_FIELDS } from './engine/dirsync.js';
 import { blankSlideOf } from './engine/slideoptim.js';
+import { studioPlan } from './engine/briefplan.js';
 import { initOptimUI } from './optimui.js';
 import { detectSubject, suggestDepthWord } from './depth.js';
 import { checkImageLimits, checkDataUrlLimits, MAX_IMAGE_BYTES } from './engine/imgheader.js';
@@ -317,6 +318,7 @@ function syncDesignPills() {
   $('corner-pills')?.querySelectorAll('.shape-pill').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.corner === state.corners)));
   $('align-pills')?.querySelectorAll('.shape-pill').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.align === state.titleAlign)));
   $('imgtreat-pills')?.querySelectorAll('.shape-pill').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.imgtreat === (state.imageTreatment === 'duotone' ? 'duotone' : 'none'))));
+  $('pills-imgtreat')?.querySelectorAll('.pill').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.val === (state.imageTreatment === 'none' ? 'none' : 'duotone'))));
   $('thread-pills')?.querySelectorAll('.shape-pill').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.thread === (state.thread === 'on' ? 'on' : 'off'))));
   syncUniverseCards();
 }
@@ -363,6 +365,7 @@ function syncControlsFromState() {
   syncGroup('pills-objective', state.objective);
   syncGroup('pills-tone', state.tone);
   syncGroup('pills-style', state.imageStyle);
+  syncGroup('pills-imgtreat', state.imageTreatment === 'none' ? 'none' : 'duotone');
   if ($('audience-custom')) {
     $('audience-custom').value = state.customAudience || '';
     $('audience-custom').classList.toggle('hidden', state.audience !== 'Personnalisée');
@@ -869,7 +872,10 @@ function renderDaBox() {
   $('da-box').classList.remove('hidden');
   $('da-count').textContent = `${state.slides.length} page${state.slides.length > 1 ? 's' : ''} · ${state.format}`;
   $('da-summary').textContent = state.diagnostic.summary || '';
-  $('da-tips').innerHTML = (state.diagnostic.tips || []).map(t => `<li>${escapeHtml(t)}</li>`).join('');
+  // Ce que le Studio va faire du texte (chiffres en image, photos, bichromie, fil), puis les conseils du DA
+  const plan = studioPlan(state.slides, { format: state.format, imageTreatment: state.imageTreatment, thread: state.thread, hasPhotoKey: !!getPexelsKey() || hasAnyAiKey(), nonImageKinds: NON_IMAGE_KINDS });
+  const daTips = (state.diagnostic.tips || []).filter(t => !/Basculez entre les 3 directions/.test(t));
+  $('da-tips').innerHTML = [...plan.tips, ...daTips].slice(0, 6).map(t => `<li>${escapeHtml(t)}</li>`).join('');
 }
 
 function renderStoryboard() {
@@ -1671,7 +1677,7 @@ async function runImageGeneration(dirIdx, { background = false } = {}) {
               verifyWithGemini: getGeminiKey() ? (d, t) => verifyImageWithGemini(d, t || s.title, ctl.signal).catch(() => null) : null,
               usedUrls,
               // Sans clé Pexels, les banques libres (Openverse, Wikimedia) ne sont gardées que si la photo est très pertinente
-              threshold: bankThreshold({ hasPexels: !!getPexelsKey() })
+              threshold: bankThreshold({ hasPexels: !!getPexelsKey(), duotone: state.imageTreatment === 'duotone' })
             });
           } catch (err) {
             if (err?.name === 'AbortError') throw err;
@@ -1840,6 +1846,12 @@ bindPills('pills-objective', v => { state.objective = v; saveLocal(); });
 bindPills('pills-tone', v => { state.tone = v; saveLocal(); });
 bindPills('pills-format', v => { state.format = v; formatShown = ''; syncFormatToggle(); saveLocal(); });
 bindPills('pills-style', v => { state.imageStyle = v; saveLocal(); });
+bindPills('pills-imgtreat', v => {
+  state.imageTreatment = v === 'none' ? 'none' : 'duotone';
+  $('imgtreat-pills')?.querySelectorAll('.shape-pill').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.imgtreat === state.imageTreatment)));
+  saveLocal();
+  if (state.diagnostic) renderDaBox();
+});
 $('audience-custom')?.addEventListener('input', e => { state.customAudience = e.target.value; saveLocal(); });
 $('pages-select').addEventListener('change', async e => {
   const previous = state.pageCount;
@@ -2146,7 +2158,19 @@ $('btn-refine').addEventListener('click', async () => {
 });
 
 $('btn-go-storyboard').addEventListener('click', () => goStep(2));
-$('btn-direct-generate').addEventListener('click', () => { goStep(3); generateAllMissingImages(); });
+$('btn-direct-generate').addEventListener('click', async () => {
+  // Les chiffres annoncés dans la note du DA deviennent l'image (cadran, points, carrés), annulable
+  const { conversions } = studioPlan(state.slides, { format: state.format, nonImageKinds: NON_IMAGE_KINDS });
+  goStep(3);
+  if (conversions.length) {
+    pushUndo('chiffres en image');
+    for (const c of conversions) await applyOptimization(c.index, c.suggestion, { noUndo: true, quiet: true });
+    await renderStudio(true);
+    queueThumbs();
+    saveLocal();
+  }
+  generateAllMissingImages();
+});
 $('btn-generate-all').addEventListener('click', () => { goStep(3); generateAllMissingImages(); });
 
 /* Trois directions synchronisées : texte et structure communs, forme et visuels propres à chaque direction. */
