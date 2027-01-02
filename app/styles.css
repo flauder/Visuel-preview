@@ -1336,3 +1336,53 @@ html[data-ui="dark"] .cmdk-scope-btn[aria-pressed="true"]{background:var(--accen
 .depth-box .p-muted{margin:0;font-size:12.5px}
 .depth-row{display:flex;gap:8px;align-items:center}
 .depth-row .txt{flex:1;min-width:0}
+
+/* ---- V8 mobile : la barre du Studio ne déborde plus (actions en bande défilante, pictogrammes) ---- */
+@media(max-width:880px){
+  .studio-top{height:auto;flex-wrap:wrap;gap:8px;padding:10px 12px}
+  .studio-title{flex:1 1 auto;min-width:0}
+  .studio-title .project-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .cmdk-trigger{flex:1 1 100%;order:3;min-width:0}
+  .studio-actions{flex:1 1 100%;order:4;min-width:0;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;padding-bottom:2px}
+  .studio-actions::-webkit-scrollbar{display:none}
+  .studio-actions .tool-group{flex:0 0 auto}
+  /* Exporter en tête de la bande : visible sans défilement (U-03) */
+  .studio-actions .export-group{order:-1;border-left:0;margin-left:0;padding-left:0}
+  .studio-actions .tool-group:not(.edit-group) .btn:not(.btn-export){font-size:0;gap:0;width:40px;padding:0;justify-content:center}
+  .studio-actions .tool-group:not(.edit-group) .btn:not(.btn-export)::before{width:16px;height:16px}
+  .studio-actions .btn-sm,.fmt-toggle{height:40px}
+  .stage,.stage-canvas,.inspector,.rail{min-width:0;max-width:100%}
+  .stage-canvas{flex:0 0 auto;height:min(72vh,calc(100vw * 1.25));padding:10px 12px 4px}
+  .stage-foot{flex-wrap:wrap;height:auto;gap:8px;padding:6px 12px}
+}
+
+/* ---- V8 : message du Studio en haut de la scène, entier, jamais posé sur la barre du bas ---- */
+.stage{position:relative}
+/* Message du Studio : reste dans la barre du bas (jamais sur la slide), en entier sur une ou deux lignes */
+#stage3-status,#stage3-status:not(.err){max-height:none;-webkit-line-clamp:3;width:max-content;max-width:min(520px,40vw)}
+#btn-nokey-keys{display:none}
+/* Tactile : le menu « … » des miniatures reste visible (monter, descendre, dupliquer, supprimer) */
+@media (hover:none){.thumb-more{opacity:1!important}}
+/* Brief sur mobile : aucune colonne plus large que l'écran */
+@media(max-width:1100px){.brief-grid{grid-template-columns:minmax(0,1fr)}.brief-main{min-width:0}}
+@media(max-width:720px){
+  .composer-bar{flex-wrap:wrap}
+  .composer-opts{flex:1 1 100%;flex-wrap:wrap}
+  .composer-opts .pill-row.seg{flex-wrap:wrap}
+  .hero-title{font-size:clamp(36px,10vw,60px)}
+  .eyebrow{white-space:normal}
+}
+/* En-tête : libellés sur une ligne (« Voix du DA », « Clés IA ») */
+.topbar .btn,.topbar button{white-space:nowrap}
+@media(max-width:480px){.topbar .btn,.topbar button{font-size:12px;padding-left:8px;padding-right:8px}}
+@media(max-width:480px){.top-actions{gap:4px;min-width:0}.top-actions .chip-btn{padding-left:7px;padding-right:7px}}
+/* Coach sur mobile : slide réduite pour que « Démarrer la répétition » reste visible sans défiler (U-13) */
+@media(max-width:880px){.coach-stage .stage-canvas{height:min(40vh,calc(100vw * 1.25));padding:8px 12px 0}.coach-stage .slide-nav{padding:2px 0 8px}}
+/* Mobile : message du Studio en pleine largeur sous la navigation, en entier ; toast au-dessus de la barre d'onglets (B3) */
+@media(max-width:880px){
+  #stage3-status,#stage3-status:not(.err){flex:1 1 100%;order:20;width:auto;max-width:100%;-webkit-line-clamp:unset;display:block}
+  .studio-toast{white-space:normal;transform:none;position:fixed;left:12px;right:12px;bottom:calc(var(--nav-h,64px) + 10px);max-width:none;width:auto;margin:0;z-index:40}
+  .studio-toast .st-msg{white-space:normal;overflow:visible}
+}
+/* Tactile : menu « … » discret sur la miniature (pastille sombre semi-transparente, pas un carré blanc) — B8 */
+@media (hover:none){.thumb .thumb-more{background:rgba(20,18,15,.72);color:#ece8e1;border-color:transparent;width:22px;height:22px;top:4px;right:4px}}

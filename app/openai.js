@@ -7,16 +7,21 @@ const KEY_STORAGE = 'studio.openaiKey';
  * gpt-image-2 est marqué Deprecated : gardé en dernier recours. gpt-image-1 et gpt-image-1.5 sont retirés. */
 export const OPENAI_IMAGE_MODELS = ['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst', 'gpt-image-2'];
 
+let keyMem = null;
 export function getOpenAIKey() {
+  if (keyMem !== null) return keyMem;
   try { return (localStorage.getItem(KEY_STORAGE) || '').trim(); } catch { return ''; }
 }
 
+/** Renvoie false si le stockage a refusé (la clé reste utilisable pendant la session). */
 export function setOpenAIKey(val) {
+  const v = String(val || '').trim();
   try {
-    const v = String(val || '').trim();
     if (v) localStorage.setItem(KEY_STORAGE, v);
     else localStorage.removeItem(KEY_STORAGE);
-  } catch {}
+    keyMem = null;
+    return true;
+  } catch { keyMem = v; return false; }
 }
 
 /** Erreur OpenAI typée : kind = auth, quota, bad_request, model, server, network, timeout ; status = code HTTP réel. */

@@ -173,6 +173,10 @@ export function initDirectEdit(api) {
     if (!editing) return;
     e.stopPropagation();
     if (e.key === 'Escape') { e.preventDefault(); cancel(); return; }
+    // Ctrl Z sans aucune frappe dans la saisie (ex. juste après « Nouvelle slide ») : annule l'action précédente du Studio (U-08)
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'z' || e.key === 'Z') && readValue(editing.el, editing.id) === editing.original && typeof api.undo === 'function') {
+      e.preventDefault(); cancel(); api.undo(); return;
+    }
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commit(); return; }
     if (e.key === 'Enter' && e.shiftKey && isSingleLine(editing.id)) { e.preventDefault(); return; }
     if (e.key === 'Tab') { e.preventDefault(); commit(); }

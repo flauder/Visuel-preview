@@ -242,8 +242,9 @@ export const DECK_DIRECTIONS = [
     index: 1,
     label: 'Direction 2 — Réel',
     shortLabel: 'Réel',
-    desc: 'Situations terrain, côte à côte alterné gauche/droite, sans-serif',
-    fontStyle: 'modern',
+    desc: 'Situations terrain, côte à côte alterné gauche/droite, sérif éditoriale',
+    // V8 : sérif éditoriale (Playfair) au lieu d'Inter 800 : la direction se distingue par la mise en page, pas par un rendu « SaaS »
+    fontStyle: 'editorial',
     visualStyle: 'editorial',
     titleAlign: 'left',
     conceptIndex: 1
@@ -262,7 +263,8 @@ export const DECK_DIRECTIONS = [
 ];
 
 function isMandatoryStructuralKind(kind) {
-  return ['cycle', 'pillars', 'timeline', 'radar', 'bar', 'line', 'donut', 'quote', 'closing', 'infographic'].includes(kind);
+  // V8 : les chiffres mis en image (cadran, points, carrés) et les chiffres clés gardent leur forme dans les 3 directions
+  return ['cycle', 'pillars', 'timeline', 'radar', 'bar', 'line', 'donut', 'quote', 'closing', 'infographic', 'dial', 'dots', 'units', 'metrics'].includes(kind);
 }
 
 /**

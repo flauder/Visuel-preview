@@ -74,7 +74,7 @@ export function genPalette(T = {}, mode = 'panel') {
       line: darkSlide ? T.accent : T.accent,
       soft: darkSlide ? rgba(T.ink || '#ffffff', 0.14) : rgba(T.ink || '#000000', 0.12),
       faint: darkSlide ? rgba(T.ink || '#ffffff', 0.07) : rgba(T.ink || '#000000', 0.06),
-      glow: darkSlide ? rgba(T.accent, 0.16) : rgba(T.accent, 0.08),
+      glow: darkSlide ? rgba(T.accent, 0.09) : rgba(T.accent, 0.05),
       dark: darkSlide,
       nodeFill: bg,
       // Exécutif sobre : jamais d'aplat d'accent, les points pleins prennent l'encre
@@ -90,7 +90,7 @@ export function genPalette(T = {}, mode = 'panel') {
     line: accent,
     soft: 'rgba(255,255,255,0.15)',
     faint: 'rgba(255,255,255,0.065)',
-    glow: rgba(accent, 0.22),
+    glow: rgba(accent, 0.12),
     dark: true,
     nodeFill: base,
     dot: T.isExec ? (T.ink || '#ece8e1') : accent
@@ -332,16 +332,7 @@ function motifEcho(ctx, c, R, P) {
     circle(ctx, c.x, c.y, rr); ctx.stroke();
   }
   dash(ctx, []);
-  // deux bulles de dialogue au trait, en orbite
-  [[-0.78, -0.62, 0.34], [0.86, 0.58, 0.26]].forEach(([dx, dy, k], i) => {
-    const x = c.x + dx * R * 1.7, y = c.y + dy * R * 1.7, w = R * k * 2, h = R * k * 1.3;
-    ctx.strokeStyle = i ? P.soft : rgba(P.line, 0.8); ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.roundRect ? ctx.roundRect(x - w / 2, y - h / 2, w, h, h * 0.45) : ctx.rect(x - w / 2, y - h / 2, w, h);
-    ctx.moveTo(x - w * 0.18, y + h / 2); ctx.lineTo(x - w * 0.3, y + h / 2 + h * 0.35); ctx.lineTo(x - w * 0.02, y + h / 2);
-    ctx.fillStyle = P.nodeFill; ctx.fill(); ctx.stroke();
-    for (let d = -1; d <= 1; d++) { circle(ctx, x + d * w * 0.2, y, 2.4); ctx.fillStyle = i ? P.soft : P.dot; ctx.fill(); }
-  });
+  // V8 : plus de bulles « … » décoratives en orbite (aucun sens, rendu générique) ; l'écho des cercles suffit
 }
 
 const MOTIFS = { orbit: motifOrbit, loop: motifLoop, flow: motifFlow, layers: motifLayers, network: motifNetwork, horizon: motifHorizon, guard: motifGuard, echo: motifEcho };
@@ -652,7 +643,7 @@ function drawGlyphVisual(ctx, box, spec, T, opts, mode) {
   ctx.textAlign = 'left';
   ctx.lineWidth = Math.max(1, size / 170);
   ctx.strokeStyle = rgba(ink, 0.78);
-  ctx.strokeText(word, x0, baseY);
+  if (typeof ctx.strokeText === 'function') ctx.strokeText(word, x0, baseY);
   const first = word.charAt(0);
   ctx.fillStyle = rgba(accent, 0.9);
   ctx.fillText(first, x0, baseY);
@@ -682,6 +673,7 @@ export function drawGenerativeVisual(ctx, box, spec = {}, T = {}, opts = {}) {
   const mode = opts.mode === 'emblem' ? 'emblem' : 'panel';
   if (spec.family === 'real') return drawPlanVisual(ctx, box, spec, T, opts, mode);
   if (spec.family === 'typo') return drawGlyphVisual(ctx, box, spec, T, opts, mode);
+  if (spec.look === 'word' && spec.word && mode === 'panel') return drawGlyphVisual(ctx, box, { ...spec, icon: '' }, T, opts, mode);
   const P = genPalette(T, mode);
   const F = opts.focus || box;
   const r = rng(spec.seed || 1);

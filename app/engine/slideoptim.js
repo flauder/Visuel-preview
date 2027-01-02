@@ -118,7 +118,11 @@ export function optimizeSlide(slide = {}, { index = 0, total = 1 } = {}) {
       out.push({
         id: 'to-dial', label: 'Montrer les durées sur un cadran',
         why: `${d2[0]} contre ${d2[1]} : sur un cadran, l’écart de temps se voit avant même d’être lu.`,
-        patch: { kind: 'dial', leftCol: `${d2[0]} | ${colLabel(slide.leftCol) || 'Aujourd’hui'}`, rightCol: `${d2[1]} | ${colLabel(slide.rightCol) || 'Demain'}` }
+        patch: {
+          kind: 'dial', leftCol: `${d2[0]} | ${colLabel(slide.leftCol) || 'Aujourd’hui'}`, rightCol: `${d2[1]} | ${colLabel(slide.rightCol) || 'Demain'}`,
+          // Titre réduit à une étiquette (« Aujourd’hui ») : le titre dit le message, « De 4 h à 15 min »
+          ...(!/\d/.test(flat(slide.title)) && words(flat(slide.title)).length <= 3 ? { title: `De ${d2[0]} à ${d2[1]}`, caption: d2.every(v => flat(slide.caption).includes(v)) ? '' : slide.caption } : {})
+        }
       });
     }
     if (pctOnly.length >= 1 && parseShare(pctOnly[0]) !== null && !(pctOnly.length === 2 && colVals.length === 2)) {

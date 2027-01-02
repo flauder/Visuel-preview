@@ -35,8 +35,8 @@ const DEMO_SPECS = [
       { kind: 'photo', title: 'Vous fixez l’objectif.\nIl choisit le chemin.', caption: 'Comme un robot laveur, il travaille dans les limites que vous fixez.' },
       { kind: 'pillars', title: 'Qu’y a-t-il sous le capot ?', caption: '', pillars: ['Le modèle | Il décide quoi faire', 'L’objectif | La mission confiée', 'Le contexte | Vos données utiles', 'Les outils | Vos logiciels, vos règles'] },
       { kind: 'cycle', title: 'Il agit, vérifie et s’adapte.', caption: 'S’il reste bloqué, il doit vous demander de l’aide.' },
-      { kind: 'radar', title: 'Agent IA vs Manuel : l’écart sur 5 critères.', caption: 'Vitesse et autonomie sous contrôle humain.', chartData: 'Vitesse : 94 | 42\nQualité : 88 | 65\nCoût : 84 | 50\nAutonomie : 91 | 30\nContrôle : 95 | 75', dataSource: 'user' },
-      { kind: 'metrics', title: 'Qu’est-ce que ça vous rapporte ?', caption: '30 minutes gagnées sur vos e-mails.', leftCol: '45 min | Sans agent', rightCol: '15 min | Avec agent', dataSource: 'user' },
+      { kind: 'pillars', title: 'Ce qui change pour vous.', caption: 'Il exécute, vous gardez la main.', pillars: ['Vitesse | Il enchaîne les tâches sans attendre', 'Contrôle | Vous validez avant tout envoi', 'Limites | Il vous demande quand il bloque'] },
+      { kind: 'dial', title: 'De 45 min à 15 min.', caption: '30 minutes gagnées chaque jour sur vos e-mails (exemple à remplacer par vos chiffres).', leftCol: '45 min | Sans agent', rightCol: '15 min | Avec agent', dataSource: 'example' },
       { kind: 'closing', title: 'À vous de jouer.', caption: 'Répondez en commentaire.' }
     ]
   },
@@ -51,13 +51,13 @@ const DEMO_SPECS = [
   {
     n: 10, slug: '10-infographie-statistique', title: 'Infographie statistique — Impact Agent IA', audience: 'Dirigeants', pages: 1,
     customSlides: [{
-      kind: 'radar',
-      title: 'Impact mesuré d’un agent IA en direction',
-      caption: '45 min sans agent vs 15 min avec agent sur le traitement quotidien.',
+      // V8 : plus de radar à valeurs inventées ; le seul chiffre de l'exemple (45 → 15 min) devient l'image
+      kind: 'dial',
+      title: 'De 45 min à 15 min par jour',
+      caption: 'Exemple : temps de traitement des e-mails sans puis avec un agent IA (à remplacer par vos chiffres).',
       leftCol: '45 min | Sans agent',
       rightCol: '15 min | Avec agent',
-      chartData: 'Vitesse : 94 | 42\nQualité : 88 | 65\nCoût : 84 | 50\nAutonomie : 91 | 30\nContrôle : 95 | 75',
-      dataSource: 'user'
+      dataSource: 'example'
     }]
   }
 ];

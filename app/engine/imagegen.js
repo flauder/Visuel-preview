@@ -178,10 +178,27 @@ export function aspectWord(aspectRatio = '16:9') {
 /**
  * F2 — Prompt d'image d'une slide : scène concrète + texte intégré + bible + interdits.
  */
+/* Bichromie active : les couleurs froides ou acidulées des métaphores sont retirées de la scène,
+ * l'image est demandée directement dans la palette noir chaud et champagne du support. */
+// Mots de couleur anglais uniquement (les scènes sont rédigées en anglais) ; jamais « rose », « jaune » français, qui ont d'autres sens
+// Adjectifs de couleur anglais en minuscules seulement (« Blue Origin », nom propre, est gardé) ;
+// remplacés par « champagne » pour que la phrase garde son sens (« a teal and purple gradient » → « a champagne gradient »)
+const COLD_COLOR_WORDS = /\b(?:(?:electric|deep|navy|royal|sky|baby|neon|bright|pastel)\s+)?(?:blue|navy|cyan|turquoise|teal|pastel|neon|yellow|purple|violet|lime)\b/g;
+export function warmPaletteScene(scene) {
+  return String(scene || '')
+    .replace(COLD_COLOR_WORDS, 'champagne')
+    .replace(/\bchampagne(?:\s*(?:,|and|or|&)\s*champagne)+\b/g, 'champagne')
+    .replace(/\bchampagne\s+champagne\b/g, 'champagne')
+    .replace(/\s{2,}/g, ' ').trim();
+}
+export const DUOTONE_STYLE = 'Warm black and champagne palette, low-key warm light, rich shadows; no blue, no pastel, no saturated colors.';
+
 export function buildSlideImagePrompt(slide = {}, concept = {}, bible = buildStyleBible(), opts = {}) {
-  const scene = String(
+  let scene = String(
     concept.scene || slide.analysis?.scene || slide.visualMetaphor || slide.imagePrompt || slide.title || 'a calm editorial workspace'
   ).replace(/\s+/g, ' ').trim();
+  // Scène tapée par l'utilisateur : jamais modifiée (seule la consigne de palette est ajoutée)
+  if (opts.duotone && !opts.userScene) scene = warmPaletteScene(scene) || 'a calm editorial workspace';
   const message = String(slide.analysis?.keyMessage || slide.title || '').replace(/\s+/g, ' ').trim();
   const imageText = sanitizeImageText(findQuotedImageText(slide, concept), slide);
   const ratio = aspectWord(opts.aspectRatio);
@@ -194,6 +211,7 @@ export function buildSlideImagePrompt(slide = {}, concept = {}, bible = buildSty
     message ? `The image must make this message obvious at first glance: "${message.slice(0, 140)}".` : '',
     textClause,
     bible.styleLine,
+    opts.duotone ? DUOTONE_STYLE : '',
     'Keep a calm, empty area where a headline can be placed.',
     `Avoid: ${forbiddenForSlide(slide, bible).join(', ')}.`
   ].filter(Boolean).join(' ');

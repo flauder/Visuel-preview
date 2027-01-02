@@ -6,6 +6,7 @@ import { normalizeDeckPayload, safeJsonParse, MAX_GENERATED_SLIDES } from './eng
 import { buildCoachPayload, buildCoachPrompt } from './engine/coachprompt.js';
 import { isDuplicateCaption } from './engine/semantic.js';
 import { parseBrief } from './engine/brief.js';
+import { parseDuration } from './engine/dataart.js';
 import { analyzeDeck } from './engine/narrative.js';
 import { generateConceptsForDeck, mergeGeminiConcepts, buildThreeDirections } from './engine/creative.js';
 import { familyToKind, hasCycleSteps, resolvePalette } from './engine/layout.js';
@@ -131,7 +132,10 @@ export const STYLE_PROMPTS = {
   mixed: 'Editorial magazine visual metaphor matching a warm ivory (#FAF7F2), deep navy (#0A1130), and electric blue (#155EEF) aesthetic, ultra clean studio lighting, sharp focus, no random text'
 };
 
+let geminiKeyMem = null;
+let pexelsKeyMem = null;
 export function getGeminiKey() {
+  if (geminiKeyMem !== null) return geminiKeyMem;
   try {
     let k = (localStorage.getItem(KEY_STORAGE) || '').trim();
     if (!k) {
@@ -144,16 +148,19 @@ export function getGeminiKey() {
   } catch { return ''; }
 }
 
+/** Enregistre la clé ; renvoie false si le stockage a refusé (la clé reste utilisable pendant la session). */
 export function setGeminiKey(val) {
+  const v = String(val || '').trim();
   try {
-    const v = String(val || '').trim();
     if (v) {
       localStorage.setItem(KEY_STORAGE, v);
     } else {
       localStorage.removeItem(KEY_STORAGE);
       for (const old of LEGACY_KEYS) localStorage.removeItem(old);
     }
-  } catch {}
+    geminiKeyMem = null;
+    return true;
+  } catch { geminiKeyMem = v; return false; }
 }
 
 export async function analyzeWithDA({ idea, audience = 'Dirigeants', objective = 'expliquer', tone = 'sobre', format, pageCount, imageStyle, refineNote = '', currentSlides = [], signal = null }) {
@@ -520,8 +527,8 @@ export async function searchWikimediaPhotos(query, signal = null) {
 
 /* Banque d'images Pexels (clé gratuite sur pexels.com/api, stockée dans ce navigateur) */
 const PEXELS_KEY = 'studio.pexelsKey';
-export function getPexelsKey() { try { return (localStorage.getItem(PEXELS_KEY) || '').trim(); } catch { return ''; } }
-export function setPexelsKey(v) { try { const k = String(v || '').trim(); if (k) localStorage.setItem(PEXELS_KEY, k); else localStorage.removeItem(PEXELS_KEY); } catch { /* stockage indisponible */ } }
+export function getPexelsKey() { if (pexelsKeyMem !== null) return pexelsKeyMem; try { return (localStorage.getItem(PEXELS_KEY) || '').trim(); } catch { return ''; } }
+export function setPexelsKey(v) { const k = String(v || '').trim(); try { if (k) localStorage.setItem(PEXELS_KEY, k); else localStorage.removeItem(PEXELS_KEY); pexelsKeyMem = null; return true; } catch { pexelsKeyMem = k; return false; } }
 
 let pexelsOrientation = 'portrait';
 export function setPexelsOrientation(format) { pexelsOrientation = format === '16:9' ? 'landscape' : 'portrait'; }
@@ -790,6 +797,38 @@ function buildSlideFromPlanItem(item, idx, total) {
 }
 
 /* 100% free local deterministic pipeline (brief.js -> analyzeDeck -> generateConceptsForDeck -> resolvePalette -> buildThreeDirections) */
+/* Deux durées du brief sur deux pages (« rappel en 4 heures » puis « passer à 15 minutes ») : la seconde
+ * devient un cadran qui compare les deux (chiffres du brief uniquement, jamais inventés). */
+const DUR_RX = /\d+(?:[.,]\d+)?\s*(?:h(?:eures?)?|min(?:utes?)?|jours?|semaines?)\b/gi;
+function pairDurations(slides) {
+  const one = s => { const m = `${s.title || ''} ${s.caption || ''}`.match(DUR_RX) || []; return m.length === 1 && parseDuration(m[0]) !== null ? m[0].trim() : null; };
+  for (let i = 0; i < slides.length - 1; i++) {
+    const a = one(slides[i]);
+    if (!a || ['closing', 'dial'].includes(slides[i].kind)) continue;
+    for (let j = i + 1; j < Math.min(slides.length - 1, i + 3); j++) {
+      const b = one(slides[j]);
+      if (!b || parseDuration(b) === parseDuration(a) || !/passer|réduire|descendre|objectif|viser|demain|ramener/i.test(`${slides[j].title} ${slides[j].caption}`)) continue;
+      slides[j] = { ...slides[j], kind: 'dial', leftCol: `${a} | Aujourd’hui`, rightCol: `${b} | Objectif` };
+      return;
+    }
+  }
+}
+
+/** Titre trop long : coupé à la fin d'un mot, sans « … » ; la suite passe dans la légende (aucun texte perdu). */
+function splitLongTitle(t, max) {
+  const s = String(t || '').trim();
+  if (s.length <= max) return [s, ''];
+  // Coupure de préférence à une ponctuation (virgule, deux-points), sinon au dernier mot qui tient
+  const cut = s.slice(0, max);
+  const punct = Math.max(cut.lastIndexOf(', '), cut.lastIndexOf(' : '), cut.lastIndexOf(' – '), cut.lastIndexOf(' — '));
+  const sp = punct > max * 0.45 ? punct : cut.lastIndexOf(' ');
+  const at = sp > max * 0.4 ? sp : max;
+  const head = s.slice(0, at).replace(/[\s,;:–—-]+$/, '');
+  const tail = s.slice(at).replace(/^[\s,;:–—-]+/, '');
+  return [head, tail ? tail.charAt(0).toLocaleUpperCase('fr-FR') + tail.slice(1) : ''];
+}
+function cutAtWord(t, max) { return splitLongTitle(t, max)[0]; }
+
 export function generateLocalStoryboard({ idea, audience = 'Dirigeants', objective = 'expliquer', tone = 'sobre', pageCount, imageStyle }) {
   const parsed = parseBrief(idea);
   const settings = parsed.settings;
@@ -815,7 +854,7 @@ export function generateLocalStoryboard({ idea, audience = 'Dirigeants', objecti
     // Plan explicite « Page 1 — … », « Page 2 — … » : aucune page perdue
     rawSlides = parsed.plan.map((p, i) => buildSlideFromPlanItem(p, i, parsed.plan.length));
   } else if (Number(effPages) === 1) {
-    const title = (parsed.contentLines[0] || theme).slice(0, 80);
+    const title = cutAtWord(parsed.contentLines[0] || theme, 80);
     const points = parsed.contentLines.slice(1);
     const cap = points[0] && !isDuplicateCaption(title, points[0]) ? points[0] : '';
     rawSlides = [{
@@ -834,7 +873,7 @@ export function generateLocalStoryboard({ idea, audience = 'Dirigeants', objecti
       image: ''
     }];
   } else {
-    const title = (parsed.contentLines[0] || theme).slice(0, 80);
+    const [title, coverRest] = splitLongTitle(parsed.contentLines[0] || theme, 80);
     let points = parsed.contentLines.slice(1);
     // Une question en dernière ligne est l'appel à l'action de l'auteur : elle devient la clôture
     // (au lieu d'un « À vous de jouer. » générique).
@@ -850,7 +889,7 @@ export function generateLocalStoryboard({ idea, audience = 'Dirigeants', objecti
     rawSlides.push({
       kind: 'cover',
       title,
-      caption: '',
+      caption: coverRest,
       leftCol: '',
       rightCol: '',
       visualMetaphor: '',
@@ -875,8 +914,8 @@ export function generateLocalStoryboard({ idea, audience = 'Dirigeants', objecti
         const rest = parts.slice(1, 7).map(([h, d]) => [h, d].filter(Boolean).join(' | '));
         rawSlides.push({
           kind: rest.length >= 2 ? 'pillars' : 'photo',
-          title: parts[0][0].length <= 80 ? parts[0][0] : parts[0][0].slice(0, 80),
-          caption: rest.length >= 2 ? parts[0][1] : [parts[0][1], ...rest].filter(Boolean).join(' '),
+          title: splitLongTitle(parts[0][0], 80)[0],
+          caption: [splitLongTitle(parts[0][0], 80)[1], rest.length >= 2 ? parts[0][1] : [parts[0][1], ...rest].filter(Boolean).join(' ')].filter(Boolean).join(' '),
           pillars: rest.length >= 2 ? rest : [],
           visualMetaphor: '',
           imagePrompt: '',
@@ -915,7 +954,8 @@ export function generateLocalStoryboard({ idea, audience = 'Dirigeants', objecti
     const flatPoints = points.flat().filter(Boolean);
     const want = target - 2;
     let have = rawSlides.length - 1;
-    if (have < want && flatPoints.length >= 2) {
+    // Sommaire seulement s'il annonce au moins 4 idées (avec 2 ou 3, il répète mot pour mot les pages suivantes — B11)
+    if (have < want && flatPoints.length >= 4) {
       rawSlides.splice(1, 0, { kind: 'pillars', title: 'Au programme', caption: '', pillars: flatPoints.slice(0, 6).map(headOf), visualMetaphor: '', imagePrompt: '', image: '' });
       have++;
     }
@@ -946,14 +986,18 @@ export function generateLocalStoryboard({ idea, audience = 'Dirigeants', objecti
     if (s.kind !== 'infographic') {
       const recFamily = s.analysis?.recommendedFamily || chosen?.family || '';
       const mapped = chosen ? familyToKind(s.analysis?.rule === 'R0' || s.analysis?.rule === 'R7b' || cycleSteps.length >= 3 ? recFamily : chosen.family, { ...s, pillars, cycleSteps }) : s.kind;
-      if (idx === 0 && (mapped === 'photo' || mapped === 'photo-round')) resolvedKind = 'cover';
+      // La première page construite comme couverture le reste, même si son titre contient un chiffre
+      if (idx === 0 && (s.kind === 'cover' || mapped === 'photo' || mapped === 'photo-round')) resolvedKind = 'cover';
       else if (idx === concepted.length - 1 && concepted.length > 1 && (s.kind === 'closing' || mapped === 'typo')) resolvedKind = 'closing';
       else if (mapped === 'cycle' && !hasCycleSteps({ ...s, cycleSteps })) resolvedKind = pillars.length ? 'timeline' : 'typo';
       else if (mapped === 'pillars' && !pillars.length) resolvedKind = 'typo';
       else if (mapped === 'timeline' && !pillars.length) resolvedKind = 'typo';
       else resolvedKind = mapped;
     }
-    const cleanCaption = isDuplicateCaption(s.title, s.caption) ? '' : s.caption;
+    let cleanCaption = isDuplicateCaption(s.title, s.caption) ? '' : s.caption;
+    // Légende qui ne fait qu'énumérer les piliers affichés : retirée (texte dit deux fois)
+    const low = t => String(t || '').toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
+    if (resolvedKind === 'pillars' && pillars.length >= 2 && cleanCaption && pillars.every(p => low(cleanCaption).includes(low(String(p).split('|')[0])))) cleanCaption = '';
     return {
       ...s,
       kind: resolvedKind,
@@ -963,6 +1007,8 @@ export function generateLocalStoryboard({ idea, audience = 'Dirigeants', objecti
       imagePrompt: chosen?.imagePrompt || s.imagePrompt || ''
     };
   });
+
+  pairDurations(enrichedSlides);
 
   // Cause E: 3 directions complètes du deck (Métaphore, Réel, Typographique) partageant la palette du brief
   const directions = buildThreeDirections(enrichedSlides, ctx, palette);
@@ -977,7 +1023,7 @@ export function generateLocalStoryboard({ idea, audience = 'Dirigeants', objecti
     spokenReply: `J’ai structuré votre brief en ${enrichedSlides.length} pages et préparé 3 directions visuelles pour votre public ${effAudience}.`,
     tips: [
       'Basculez entre les 3 directions (Métaphore, Réel, Typographique) en haut du Studio.',
-      'Aucun chiffre n’a été inventé : ajoutez vos propres données si vous voulez un graphique.',
+      /\d/.test(idea || '') ? 'Les chiffres de votre brief sont repris tels quels ; aucun n’est ajouté.' : 'Aucun chiffre n’a été inventé : ajoutez vos propres données si vous voulez un graphique.',
       'Renseignez votre clé gratuite Gemini (en haut à droite) pour générer des visuels sur mesure.'
     ],
     slides: directions[0].slides

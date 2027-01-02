@@ -15,7 +15,7 @@ import { fitProjectFile, checkProjectFileSize, PROJECT_FORMAT } from './engine/p
 import { saveProjectState, loadProjectState, compressImageDataUrl, resolvePendingImages, clearProjectState } from './storage.js';
 import { normalizeSlide, normalizeDiagnostic, normalizeDeckPayload, normalizeProject, normalizePalette, safeJsonParse, MAX_IMPORTED_SLIDES, VALID_KINDS } from './engine/normalize.js';
 import { applyToAllDirections, syncTextAcross, contentSnapshot, contentDiff, CONTENT_FIELDS } from './engine/dirsync.js';
-import { blankSlideOf } from './engine/slideoptim.js';
+import { blankSlideOf, auditDeck } from './engine/slideoptim.js';
 import { studioPlan } from './engine/briefplan.js';
 import { initOptimUI } from './optimui.js';
 import { detectSubject, suggestDepthWord } from './depth.js';
@@ -26,7 +26,7 @@ import { analyzeDeck } from './engine/narrative.js';
 import { preloadMetaphors, generateConceptsForDeck, buildThreeDirections } from './engine/creative.js';
 import { getUniverse, familyToKind, computeSlideLayout, resolvePalette } from './engine/layout.js';
 import { selectBestImage, isImageStale, computeAspectRatioForBox } from './engine/visual.js';
-import { planGenerativeVisuals, bankThreshold, fallbackStrategy } from './engine/genvisual.js';
+import { planGenerativeVisuals, bankThreshold, fallbackStrategy, lockGenerative } from './engine/genvisual.js';
 import { imageVerdict, buildStyleBible, buildSlideImagePrompt, buildCompactPrompt, applyRefinement, planProviders, generateCustomImage, PROVIDER_LABELS } from './engine/imagegen.js';
 import { getOpenAIKey, setOpenAIKey, generateImageWithOpenAI } from './openai.js';
 import { buildLinkedInPost, validateGeminiPost } from './engine/post.js';
@@ -106,7 +106,8 @@ const state = {
   titleAlign: 'left',
   imagePreset: 'photo',
   author: '',
-  tagline: 'IA et transformation',
+  // Accroche du pied de la dernière slide : vide par défaut (le sujet du support s'affiche à la place)
+  tagline: '',
   theme: '',
   voiceReadout: true,
   diagnostic: null,
@@ -279,11 +280,14 @@ function renderMissingBox(s) {
   }
   if (!s.image && !NON_IMAGE_KINDS.includes(s.kind)) {
     missing.push({ act: 'add-photo', label: '+ Choisir une photo' });
-    missing.push({ act: 'to-radar', label: '+ Mettre un radar' });
-    missing.push({ act: 'to-bar', label: '+ Mettre un graphique' });
+    // Couverture : pas de radar ni de graphique proposés (U-15)
+    if (s.kind !== 'cover') {
+      missing.push({ act: 'to-radar', label: '+ Mettre un radar' });
+      missing.push({ act: 'to-bar', label: '+ Mettre un graphique' });
+    }
   }
   if (!(s.caption || '').trim()) {
-    missing.push({ act: 'add-caption', label: '+ Ajouter une conclusion' });
+    missing.push({ act: 'add-caption', label: s.kind === 'cover' ? '+ Ajouter un sous-titre' : '+ Ajouter une conclusion' });
   }
   if (!s.kpiPending && !(s.leftCol || '').trim() && !(s.rightCol || '').trim() && !['closing', 'infographic', 'quote', 'pillars', 'typo'].includes(s.kind)) {
     missing.push({ act: 'add-kpis', label: '+ Ajouter 2 chiffres clés' });
@@ -706,6 +710,8 @@ function resetCoachForSlide() {
     : 'Appuyez sur « Démarrer la répétition » et présentez cette page.');
 }
 
+// Dernière erreur de micro de la répétition en cours (accès refusé, pas de micro)
+let coachMicError = '';
 const coachDictation = createDictation({
   continuous: true,
   onState: listening => {
@@ -718,10 +724,19 @@ const coachDictation = createDictation({
       if (coachSession?.active && !coachFinishing) {
         commitCurrentCoachSlide();
         coachSession.active = false;
-        lastInterruptedCoachSession = coachSession;
         coachStart = 0;
         coachVoice?.stop().catch(() => {});
-        setStatus('coach-status', 'Écoute interrompue par le navigateur : vos mesures sont conservées. Cliquez sur « Voir le compte rendu ».', '');
+        // Micro refusé ou absent (arrêt immédiat, rien d'entendu) : pas de compte rendu vide présenté comme une répétition (U-09)
+        const heard = coachSession.slides.some(x => (x.transcripts || []).some(t => String(t).trim()));
+        if (coachMicError || (!heard && Date.now() - (coachSession.startedAt || 0) < 3000)) {
+          coachSession = null;
+          lastInterruptedCoachSession = null;
+          setStatus('coach-status', coachMicError || 'Micro non disponible : autorisez-le avec l’icône à gauche de l’adresse dans Chrome, puis relancez la répétition.', 'err');
+        } else {
+          lastInterruptedCoachSession = coachSession;
+          setStatus('coach-status', 'Écoute interrompue par le navigateur : vos mesures sont conservées. Cliquez sur « Voir le compte rendu ».', '');
+        }
+        coachMicError = '';
       }
       updateCoachNavButtons(); updateOpenReportButton(); updateCoachMetrics();
     } else {
@@ -751,7 +766,7 @@ const coachDictation = createDictation({
     }
     updateCoachMetrics();
   },
-  onError: msg => setStatus('coach-status', msg, 'err')
+  onError: msg => { if (/micro/i.test(msg) && /refus|autoris/i.test(msg)) coachMicError = msg; setStatus('coach-status', msg, 'err'); }
 });
 
 function updateCoachMetrics() {
@@ -1079,6 +1094,12 @@ function syncSlideEditors(s) {
     $('edit-list').value = items.join('\n');
   }
   $('cols-wrap')?.classList.toggle('hidden', !kindUsesCols(kind));
+  // Libellés selon la forme (I-04) : la couverture a un sous-titre et deux colonnes, pas une « conclusion » ni des « chiffres »
+  const lab = (id, t) => { const el = document.querySelector(`label[for="${id}"]`); if (el && el.textContent !== t) el.textContent = t; };
+  const DATA = ['metrics', 'dial', 'dots', 'units', 'split'];
+  lab('edit-caption', kind === 'cover' ? 'Sous-titre' : kind === 'closing' ? 'Appel à l’action' : 'Texte sous le titre');
+  lab('edit-left', DATA.includes(kind) ? (kind === 'dial' ? 'Durée de départ · libellé' : 'Chiffre 1 · libellé') : 'Colonne gauche');
+  lab('edit-right', DATA.includes(kind) ? (kind === 'dial' ? 'Durée d’arrivée · libellé' : 'Chiffre 2 · libellé') : 'Colonne droite');
   $('quote-data-wrap')?.classList.toggle('hidden', !isQuote);
   if (isQuote && $('edit-quote')) {
     $('edit-quote').value = s.quote || '';
@@ -1118,8 +1139,11 @@ $('btn-depth')?.addEventListener('click', async () => {
     if (!s.depthWord) s.depthWord = suggestDepthWord(s.title) || 'Titre';
     s.depthMask = res.mask;
     s.depthFor = depthKey(s.image);
-    syncDepthPanel(s);
-    await paintMain(s, idx, state.slides.length, meta());
+    // La slide a pu changer pendant le détourage : on ne peint la scène que si elle est toujours affichée
+    if (state.active === idx) {
+      syncDepthPanel(s);
+      await paintMain(s, idx, state.slides.length, meta());
+    }
     queueThumbs([idx]); saveLocal();
     setStatus('depth-status', `Sujet détouré : « ${s.depthWord} » passe derrière. Modifiez le mot si besoin.`, 'ok');
   } catch (e) {
@@ -1330,7 +1354,8 @@ async function renderStudio(rebuildThumbs = false) {
   $('edit-left').value = s.leftCol || '';
   $('edit-right').value = s.rightCol || '';
   $('edit-prompt').value = s.imagePrompt || '';
-  if ($('slide-why')) $('slide-why').textContent = s.why || '';
+  // Justification interne du concept (« Approche A… ») : jamais affichée à l'utilisateur (jargon)
+  if ($('slide-why')) $('slide-why').textContent = '';
   renderConceptCards(s);
   renderMissingBox(s);
 
@@ -1457,8 +1482,10 @@ function bgAiAllowed() { try { return localStorage.getItem(BG_AI_KEY) === '1'; }
 function setBgAiAllowed(v) { try { if (v) localStorage.setItem(BG_AI_KEY, '1'); else localStorage.removeItem(BG_AI_KEY); } catch { /* ignoré */ } }
 /** Analyse du brief exclusivement locale (aucun envoi à une IA, même avec une clé). */
 const LOCAL_ONLY_KEY = 'studio.localAnalysisOnly';
-function localAnalysisOnly() { try { return localStorage.getItem(LOCAL_ONLY_KEY) === '1'; } catch { return false; } }
-function setLocalAnalysisOnly(v) { try { if (v) localStorage.setItem(LOCAL_ONLY_KEY, '1'); else localStorage.removeItem(LOCAL_ONLY_KEY); } catch { /* ignoré */ } }
+// Choix de la session gardé en mémoire : si le stockage est plein, la case cochée reste respectée (A14)
+let localOnlyMem = null;
+function localAnalysisOnly() { if (localOnlyMem !== null) return localOnlyMem; try { return localStorage.getItem(LOCAL_ONLY_KEY) === '1'; } catch { return false; } }
+function setLocalAnalysisOnly(v) { localOnlyMem = !!v; try { if (v) localStorage.setItem(LOCAL_ONLY_KEY, '1'); else localStorage.removeItem(LOCAL_ONLY_KEY); return true; } catch { return false; } }
 function getImageSource() { try { return localStorage.getItem(SOURCE_KEY) === 'ia' ? 'ia' : 'banque'; } catch { return 'banque'; } }
 function setImageSource(v) { try { localStorage.setItem(SOURCE_KEY, v === 'ia' ? 'ia' : 'banque'); } catch { /* ignoré */ } updateSourceToggle(); }
 /** Fournisseur d'images IA réellement utilisé (même ordre que planProviders : Gemini puis OpenAI). */
@@ -1607,7 +1634,7 @@ async function runImageGeneration(dirIdx, { background = false } = {}) {
       const layout = computeSlideLayout(s, state.format, state.universeId);
       const ratioForSlide = computeAspectRatioForBox(layout.imageBox);
       const prompt = useAI
-        ? buildSlideImagePrompt(s, activeConcept || {}, bible, { aspectRatio: ratioForSlide })
+        ? buildSlideImagePrompt(s, activeConcept || {}, bible, { aspectRatio: ratioForSlide, duotone: state.imageTreatment === 'duotone' })
         : (activeConcept?.imagePrompt || (s.imagePrompt || '').trim() || s.title || state.theme || 'modern executive workspace');
       s.imagePrompt = prompt;
       progress(`Recherche ${providerLabel} ${done + 1} / ${targets.length} (Page ${i + 1})…`, done / targets.length);
@@ -1694,7 +1721,7 @@ async function runImageGeneration(dirIdx, { background = false } = {}) {
               progress(`Aucune photo pertinente dans la banque (Page ${i + 1}) : création de l’image sur mesure…`);
               try {
                 const fallbackProviders = planProviders({ hasGemini: !!getGeminiKey(), hasOpenAI: !!getOpenAIKey(), allowFree: false });
-                const out = await generateCustomImage({ prompt: buildSlideImagePrompt(s, activeConcept || {}, bible, { aspectRatio: ratioForSlide }), aspectRatio: ratioForSlide, signal: ctl.signal, providers: fallbackProviders, impl: imageProviderImpl(s, activeConcept, bible) });
+                const out = await generateCustomImage({ prompt: buildSlideImagePrompt(s, activeConcept || {}, bible, { aspectRatio: ratioForSlide, duotone: state.imageTreatment === 'duotone' }), aspectRatio: ratioForSlide, signal: ctl.signal, providers: fallbackProviders, impl: imageProviderImpl(s, activeConcept, bible) });
                 const compressed = await compressImageDataUrl(out.dataUrl);
                 if (!stillOurs(s, i)) { aborted = true; break; }
                 if (userTook(s)) { await skipUser(s, i); continue; }
@@ -1760,11 +1787,12 @@ async function runImageGeneration(dirIdx, { background = false } = {}) {
   }
   if (background) return;
   if (deckVersion === myDeckVersion && done === targets.length) {
+    const vis = n => `${n} visuel${n > 1 ? 's' : ''} dessiné${n > 1 ? 's' : ''}`;
     const detail = nGenerative
-      ? (nPhotos ? `${nPhotos} photo${nPhotos > 1 ? 's' : ''}, ${nGenerative} visuel${nGenerative > 1 ? 's' : ''} génératif${nGenerative > 1 ? 's' : ''}` : 'visuels éditoriaux génératifs')
-      : providerLabel;
+      ? (nPhotos ? `${nPhotos} photo${nPhotos > 1 ? 's' : ''}, ${vis(nGenerative)}` : vis(nGenerative))
+      : `${nPhotos} photo${nPhotos > 1 ? 's' : ''}`;
     if (nRejected) setStatus('stage3-status', `${done} slides traitées (${detail}). ${nRejected} image${nRejected > 1 ? 's' : ''} IA rejetée${nRejected > 1 ? 's' : ''} par le vérificateur : visuel génératif à la place.`, 'err');
-    else setStatus('stage3-status', `${done} slides traitées (${detail}) ! Votre support est prêt à exporter.`, 'ok');
+    else setStatus('stage3-status', `Support prêt : ${detail}.`, 'ok');
     updateNoKeyBanner();
     requestDirectionCardsRefresh();
     speak('Vos visuels sont prêts. Vous pouvez exporter en PDF ou répéter avec le Coach vocal.', state.voiceReadout);
@@ -1785,22 +1813,23 @@ function loadDemo() {
   state.theme = 'Comment fonctionne un agent IA';
   state.author = $('author-input').value.trim();
   state.diagnostic = {
-    summary: 'Exemple signature chargé : 7 pages avec contraste immédiat, 4 piliers pastel, cycle bleu électrique, radar 5 axes, chiffres clés et clôture bleu nuit.',
-    spokenReply: 'Voici l’exemple Agent IA en 7 pages. Changez de style, testez les 15 formes visuelles ou générez des images gratuites sans clé.',
+    summary: 'Exemple signature chargé : 7 pages en noir et champagne, contraste dès la couverture, 4 piliers, un cycle, ce qui change pour vous, le gain de temps en cadran et une clôture.',
+    spokenReply: 'Voici l’exemple Agent IA en 7 pages. Changez de direction, testez les formes de slide ou répétez votre présentation avec le coach.',
     tips: [
       'Contraste immédiat dès la page 1 : opposez le chatbot passif à l’agent qui exécute.',
-      'Chiffres clés en bleu électrique (45 min vs 15 min) pour prouver le gain concret.',
-      'Testez l’onglet 4 « Coach Oral » pour chronométrer votre prise de parole à voix haute.'
+      'Page 6 : le gain de temps devient l’image (cadran de 45 min à 15 min).',
+      'Testez l’onglet 4 « Coach oral » pour chronométrer votre prise de parole à voix haute.'
     ]
   };
+  // Démo : aucune valeur inventée (pas de radar chiffré), images demandées en noir chaud et champagne
   state.slides = analyzeDeck([
-    { kind: 'cover', title: 'Un chatbot répond.\nUn agent agit.', caption: 'Comment fonctionne un agent IA', leftCol: 'Le chatbot', rightCol: 'L’agent', visualMetaphor: 'Deux post-it côte à côte : liste non cochée vs "C\'est fait." coché en bleu.', imagePrompt: 'Top-down ultra photorealistic photo of two sticky notes on a warm cream desk, left white note with unchecked boxes, right yellow note with electric blue checkmarks, natural morning sunlight and soft plant shadow, editorial photography' },
-    { kind: 'photo', title: 'Vous fixez l’objectif.\nIl choisit le chemin.', caption: 'Comme un robot laveur, il travaille dans les limites que vous fixez.', visualMetaphor: 'Robot aspirateur contournant un tapis avec une trajectoire bleu électrique.', imagePrompt: 'Ultra photorealistic sunlit Parisian living room with oak floor, sleek matte black robot vacuum moving around a beige rug, subtle electric blue navigation line along floor edge, 35mm architectural photography, no text' },
-    { kind: 'pillars', title: 'Qu’y a-t-il\nsous le capot ?', caption: '', pillars: ['Le modèle | Il décide quoi faire', 'L’objectif | La mission confiée', 'Le contexte | Vos données utiles', 'Les outils | Vos logiciels, vos règles'], visualMetaphor: 'Grille 4 piliers pastel numérotés', imagePrompt: '' },
-    { kind: 'cycle', title: 'Il agit, vérifie\net s’adapte.', caption: 'S’il reste bloqué, il doit vous demander de l’aide.', visualMetaphor: 'Schéma cycle bleu électrique Planifier → Agir → Vérifier → Corriger', imagePrompt: '' },
-    { kind: 'radar', title: 'Agent IA vs Manuel :\nl’écart sur 5 critères.', caption: 'Vous gagnez en vitesse et autonomie tout en gardant le contrôle humain.', chartData: 'Vitesse : 94 | 42\nQualité : 88 | 65\nCoût : 84 | 50\nAutonomie : 91 | 30\nContrôle : 95 | 75', dataSource: 'user', visualMetaphor: 'Radar comparatif 5 axes', imagePrompt: '' },
-    { kind: 'metrics', title: 'Qu’est-ce que ça\nvous rapporte ?', caption: '30 minutes gagnées sur vos e-mails. À comparer au coût des tokens.', leftCol: '45 min | Sans agent', rightCol: '15 min | Avec agent et relecture', dataSource: 'user', visualMetaphor: 'Deux chronomètres bleu nuit côte à côte à 45 min et 15 min.', imagePrompt: 'Minimalist 3D studio render of two matte deep navy analog stopwatches side by side on a warm cream stone surface, electric blue dials showing 45 minutes and 15 minutes, soft natural shadows' },
-    { kind: 'closing', title: 'À vous de jouer.', caption: 'Répondez en commentaire.', visualMetaphor: 'Post-it jaune entouré de 4 tâches automatisables sur mur crème.', imagePrompt: 'Ultra photorealistic warm cream wall with sunlit plant shadows, minimalist arrangement of one large yellow sticky note surrounded by four small pastel blue and cream blank sticky notes, clean studio photo, no text' }
+    { kind: 'cover', title: 'Un chatbot répond.\nUn agent agit.', caption: 'Comment fonctionne un agent IA', leftCol: 'Le chatbot', rightCol: 'L’agent', visualMetaphor: 'Deux feuilles sur un bureau sombre : une liste à faire, une liste cochée.', imagePrompt: 'Top-down editorial photo of two sheets of paper on a dark walnut desk, left sheet with an unchecked to-do list, right sheet with every line checked, warm low raking light, warm black and champagne tones, no text, no blue' },
+    { kind: 'photo', title: 'Vous fixez l’objectif.\nIl choisit le chemin.', caption: 'Comme un robot laveur, il travaille dans les limites que vous fixez.', visualMetaphor: 'Robot aspirateur qui contourne un tapis dans une pièce sombre.', imagePrompt: 'Editorial photo of a matte black robot vacuum moving around a rug in a dim oak-floored living room, warm raking evening light, warm black and champagne palette, 35mm, no text, no blue' },
+    { kind: 'pillars', title: 'Qu’y a-t-il\nsous le capot ?', caption: '', pillars: ['Le modèle | Il décide quoi faire', 'L’objectif | La mission confiée', 'Le contexte | Vos données utiles', 'Les outils | Vos logiciels, vos règles'], visualMetaphor: 'Quatre piliers numérotés', imagePrompt: '' },
+    { kind: 'cycle', title: 'Il agit, vérifie\net s’adapte.', caption: 'S’il reste bloqué, il doit vous demander de l’aide.', visualMetaphor: 'Cycle Planifier → Agir → Vérifier → Corriger', imagePrompt: '' },
+    { kind: 'pillars', title: 'Ce qui change\npour vous.', caption: 'Il exécute, vous gardez la main.', pillars: ['Vitesse | Il enchaîne les tâches sans attendre', 'Contrôle | Vous validez avant tout envoi', 'Limites | Il vous demande quand il bloque'], visualMetaphor: 'Trois changements concrets', imagePrompt: '' },
+    { kind: 'dial', title: 'De 45 min\nà 15 min.', caption: '30 minutes gagnées chaque jour sur vos e-mails (exemple à remplacer par vos chiffres).', leftCol: '45 min | Sans agent', rightCol: '15 min | Avec agent et relecture', dataSource: 'example', visualMetaphor: 'Le gain de temps sur un cadran', imagePrompt: '' },
+    { kind: 'closing', title: 'À vous de jouer.', caption: 'Répondez en commentaire.', visualMetaphor: 'Une feuille posée sur un bureau sombre.', imagePrompt: 'Editorial still life of a single blank sheet on a dark walnut desk beside a fountain pen, warm low light, warm black and champagne palette, no text, no blue' }
   ], { theme: state.theme, audience: effectiveAudience(), objective: state.objective, tone: state.tone });
   const demoCtx = { theme: state.theme, audience: effectiveAudience(), objective: state.objective, tone: state.tone };
   const baseDemoSlides = generateConceptsForDeck(state.slides, demoCtx);
@@ -1899,6 +1928,13 @@ $('btn-source-toggle')?.addEventListener('click', async () => {
 });
 updateSourceToggle();
 
+/* Deux onglets sur le même projet (T-02) : l'autre onglet a enregistré ; on prévient au lieu d'écraser en silence */
+window.addEventListener('storage', e => {
+  if (e.key !== 'studio.pwa.v5.state' || e.newValue == null) return;
+  const msg = 'Ce projet vient d’être modifié dans un autre onglet ou dans l’application installée. Rechargez cette page avant de continuer, sinon l’une des deux versions sera perdue.';
+  setStatus(state.step === 3 ? 'stage3-status' : 'stage1-status', msg, 'err');
+});
+
 /* Bandeau discret « sans clé » : propose Pexels (gratuit) ou Gemini pour des photos réelles. Jamais bloquant. */
 function updateNoKeyBanner() {
   const el = $('nokey-banner');
@@ -1949,10 +1985,12 @@ if ($('local-only-analysis')) {
 }
 $('key-dialog').addEventListener('close', () => {
   if ($('key-dialog').returnValue === 'save') {
-    setGeminiKey($('gemini-key-input').value);
-    if ($('openai-key-input')) setOpenAIKey($('openai-key-input').value);
-    if ($('pexels-key-input')) setPexelsKey($('pexels-key-input').value);
+    const saved = [setGeminiKey($('gemini-key-input').value)];
+    if ($('openai-key-input')) saved.push(setOpenAIKey($('openai-key-input').value));
+    if ($('pexels-key-input')) saved.push(setPexelsKey($('pexels-key-input').value));
     updateKeyBadge();
+    // Stockage plein : les clés servent pendant cette session mais ne sont pas gardées ; l'utilisateur le sait
+    if (saved.includes(false)) setStatus('stage1-status', 'Stockage du navigateur plein : vos clés fonctionnent pour cette session mais ne seront pas gardées. Libérez de la place (Nouveau projet) puis enregistrez-les à nouveau.', 'err');
   }
 });
 
@@ -2180,6 +2218,23 @@ function cloneSlideFor(slide, dir) {
   return c;
 }
 function syncTextToDirections(index, patch, previousTitle = null) {
+  // Correction de texte sur une slide sans photo : son visuel dessiné reste celui que l'utilisateur voyait (B2 / U-06)
+  const live = state.slides[index];
+  if (live && !live.image && !live.genLock && (typeof patch?.title === 'string' || typeof patch?.caption === 'string')) {
+    const before = { ...live, ...(previousTitle != null ? { title: previousTitle } : {}) };
+    try { live.genLock = lockGenerative(genPlanFor(state.slides.map((x, i) => (i === index ? before : x))), before, index); } catch { /* visuel recalculé normalement */ }
+  }
+  // Titre de couverture corrigé : le sujet du projet (nom, fichier PDF, pied de couverture) suit,
+  // tant qu'il n'avait pas été personnalisé (il reprenait l'ancien titre) — U-06
+  if (index === 0 && typeof patch?.title === 'string' && patch.title.trim()) {
+    const norm = t => String(t || '').toLowerCase().replace(/\s+/g, ' ').replace(/[.!?…]+$/, '').trim();
+    const prev = norm(previousTitle ?? '');
+    const th = norm(state.theme);
+    if (!th || (prev && (th === prev || prev.startsWith(th) || th.startsWith(prev)))) {
+      state.theme = patch.title.replace(/\s*\n\s*/g, ' ').trim().slice(0, 120);
+      if ($('studio-project-title')) $('studio-project-title').textContent = state.theme;
+    }
+  }
   syncDirectionSlides();
   syncTextAcross(state.directions, state.activeDirection, index, patch, { activeLen: state.slides.length, previousTitle });
 }
@@ -2294,6 +2349,21 @@ $('preset-pills').addEventListener('click', e => {
   saveLocal();
 });
 
+
+/* Forme « porteuse de sens » choisie par l'utilisateur (chiffres, schéma, graphique, citation) :
+ * appliquée à la même page des autres directions, sinon elle semble perdue au changement de direction (U-07).
+ * Les formes purement visuelles (photo, typo…) restent propres à chaque direction. */
+const MEANING_KINDS = new Set(['cycle', 'pillars', 'timeline', 'radar', 'bar', 'line', 'donut', 'quote', 'infographic', 'dial', 'dots', 'units', 'metrics', 'split']);
+function propagateKind(idx, kind) {
+  if (!MEANING_KINDS.has(kind) || !Array.isArray(state.directions)) return;
+  syncDirectionSlides();
+  state.directions.forEach((d, k) => {
+    if (k === state.activeDirection || !Array.isArray(d?.slides) || d.slides.length !== state.slides.length) return;
+    const t = d.slides[idx];
+    if (t && t.kind !== kind) t.kind = kind;
+  });
+  requestDirectionCardsRefresh();
+}
 // 1-click visual shape / layout switcher (barre compacte en haut de l'onglet Texte + les 16 formes)
 async function onShapePick(e) {
   const b = e.target.closest('.shape-pill');
@@ -2302,6 +2372,7 @@ async function onShapePick(e) {
   cancelPreview(false);
   pushUndo('changement de forme');
   s.kind = b.dataset.kind;
+  propagateKind(state.active, s.kind);
   updateKindBadge(s.kind);
   syncShapePills(s.kind);
   syncSlideEditors(s);
@@ -2565,10 +2636,10 @@ async function regenerateSlideImage(instruction = '') {
   const ratio = computeAspectRatioForBox(layout.imageBox);
   const typed = $('ov-query').value.trim();
   let prompt = typed
-    ? buildSlideImagePrompt(targetSlide, { ...concept, scene: typed }, bible, { aspectRatio: ratio })
+    ? buildSlideImagePrompt(targetSlide, { ...concept, scene: typed }, bible, { aspectRatio: ratio, duotone: state.imageTreatment === 'duotone', userScene: true })
     : (targetSlide.imagePrompt && /Art direction:/.test(targetSlide.imagePrompt)
       ? targetSlide.imagePrompt
-      : buildSlideImagePrompt(targetSlide, concept, bible, { aspectRatio: ratio }));
+      : buildSlideImagePrompt(targetSlide, concept, bible, { aspectRatio: ratio, duotone: state.imageTreatment === 'duotone' }));
   let applied = [];
   if (instruction) ({ prompt, applied } = applyRefinement(prompt, instruction));
   const providers = planProviders({ hasGemini: !!getGeminiKey(), hasOpenAI: !!getOpenAIKey(), allowFree: true });
@@ -2711,10 +2782,14 @@ $('file-photo').addEventListener('change', async e => {
 /** Fidélité des chiffres : avant tout export, les pages à données incomplètes, d'exemple ou partielles
  * sont listées et l'export demande confirmation (annulé par défaut si la fenêtre est refusée). */
 function confirmExportData(slides = state.slides) {
-  const msg = exportIssuesMessage(slides);
+  // Slides encore vides (« Nouvelle slide », titre d'aide non remplacé) : signalées avant l'export
+  const empty = auditDeck(slides).filter(x => x.id === 'no-title').map(x => x.index + (slides === state.slides ? 1 : state.active + 1));
+  const emptyMsg = empty.length ? `${empty.length > 1 ? 'Les pages' : 'La page'} ${empty.join(', ')} ${empty.length > 1 ? 'n’ont' : 'n’a'} pas encore de vrai titre (texte d’aide « Nouvelle slide »).` : '';
+  const dataMsg = exportIssuesMessage(slides);
+  const msg = emptyMsg && dataMsg ? `${emptyMsg}\n\n${dataMsg}` : emptyMsg ? `${emptyMsg}\n\nExporter quand même ?` : dataMsg;
   if (!msg) return true;
   const ok = typeof confirm === 'function' ? confirm(msg) : false;
-  if (!ok) setStatus('stage3-status', 'Export annulé : des données sont à compléter ou à vérifier (voir l’encadré de la slide).', 'err');
+  if (!ok) setStatus('stage3-status', empty.length ? `Export annulé : complétez la page ${empty[0]} ou utilisez « Contrôle » puis « Tout corriger ».` : 'Export annulé : des données sont à compléter ou à vérifier (voir l’encadré de la slide).', 'err');
   return ok;
 }
 
@@ -2901,7 +2976,7 @@ $('file-json').addEventListener('change', e => {
       // Ouvrir un projet ne lance aucune requête : les images manquantes attendent un clic « Générer »
       armAutoImages(false);
       state.author = typeof d.author === 'string' ? d.author.slice(0, 80) : '';
-      state.tagline = typeof d.tagline === 'string' ? d.tagline.slice(0, 80) : 'IA et transformation';
+      state.tagline = typeof d.tagline === 'string' && d.tagline !== 'IA et transformation' ? d.tagline.slice(0, 80) : '';
       state.theme = typeof d.theme === 'string' ? d.theme.slice(0, 120) : '';
       state.themeId = THEMES[d.themeId] ? d.themeId : (proj.universeId === 'marque' ? 'pure' : getUniverse(proj.universeId).themeId);
       state.visualStyle = VISUAL_STYLES.some(v => v.id === d.visualStyle) ? d.visualStyle : 'editorial';
@@ -3489,6 +3564,8 @@ function resetHistoryForNewDeck() {
 
 async function applyHistorySnap(snap, verb) {
   directEdit?.reset();
+  // Annuler pendant une génération l'arrête : l'utilisateur en est informé (sinon support à moitié illustré sans explication)
+  if (state.generating) setTimeout(() => setStatus('stage3-status', 'Génération des visuels arrêtée par l’annulation : relancez « Générer » pour compléter.', 'err'), 0);
   cancelPreview(false);
   restoringHistory = true;
   try {
@@ -3527,6 +3604,8 @@ async function undoLast() {
   const snap = undoHistory.undo(captureNow(''));
   updateUndoButton();
   if (!snap) { editFeedback('Rien à annuler.'); return; }
+  // Le message « … Annuler » de l'action annulée n'a plus lieu d'être (U-08)
+  $('studio-toast')?.classList.add('hidden');
   await applyHistorySnap(snap, 'Annulé');
 }
 async function redoLast() {
@@ -4674,6 +4753,7 @@ async function railApply(op) {
 
 // ---- Initialisation : édition directe, rail, présentation
 directEdit = initDirectEdit({
+  undo: () => undoLast(),
   state,
   canvas: $('slide-canvas'),
   frame: $('studio-frame'),
@@ -4743,6 +4823,7 @@ async function applyOptimization(idx, g, { noUndo = false, quiet = false } = {})
   for (const k of Object.keys(g.patch)) if (CONTENT_FIELDS.includes(k)) contentPatch[k] = g.patch[k];
   Object.assign(s, g.patch);
   if (Object.keys(contentPatch).length) syncTextToDirections(idx, contentPatch, prevTitle);
+  if (g.patch.kind) propagateKind(idx, g.patch.kind);
   let at = idx + 1;
   for (const ns of g.newSlides || []) {
     structuralEditAll({ type: 'insert', at, slide: { ...blankSlide(ns.kind || 'typo'), ...ns } });
@@ -4797,6 +4878,7 @@ const optimUI = initOptimUI({
     const typed = s.title && !/^(nouvelle slide|votre chiffre clé|votre graphique|les points clés|les étapes|citation|avant \/ après)$/i.test(String(s.title).trim());
     Object.assign(s, { ...fresh, title: typed ? s.title : fresh.title, caption: s.caption || '' });
     syncTextToDirections(i, { title: s.title, caption: s.caption, leftCol: s.leftCol, rightCol: s.rightCol, pillars: s.pillars, quote: s.quote, chartData: s.chartData });
+    propagateKind(i, kind);
     await renderStudio(false);
     queueThumbs([i]);
     saveLocal();

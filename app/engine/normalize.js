@@ -143,6 +143,13 @@ export function normalizeSlide(raw) {
   }
   // Titre derrière le sujet : mot géant (court) et masque de détourage (PNG en data URL, contrôlé comme une image)
   if (typeof s.depthWord === 'string' && s.depthWord.trim()) out.depthWord = s.depthWord.trim().slice(0, 14);
+  // Visuel dessiné figé après une correction de texte (le visuel ne change pas quand seul le titre change)
+  if (s.genLock && typeof s.genLock === 'object') {
+    const g = {};
+    for (const k of ['icon', 'motif', 'word', 'family']) if (typeof s.genLock[k] === 'string' && s.genLock[k].length <= 40 && /^[\p{L}\p{N} _-]*$/u.test(s.genLock[k])) g[k] = s.genLock[k];
+    if (Number.isFinite(s.genLock.seed)) g.seed = Math.trunc(s.genLock.seed);
+    if (g.motif) out.genLock = g;
+  }
   if (typeof s.depthFor === 'string' && s.depthFor.length <= 120) out.depthFor = s.depthFor;
   if (typeof s.depthMask === 'string' && /^data:image\/png;base64,/i.test(s.depthMask) && !checkDataUrlLimits(s.depthMask)) out.depthMask = s.depthMask;
   const layout = normalizeLayout(s.layout);

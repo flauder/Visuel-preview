@@ -97,10 +97,15 @@ export function pickGenerativeVisual(slide = {}, index = 0, used = { icons: new 
   if (!motif) motif = candidates[0] || ROTATION.find(m => !used.motifs.has(m)) || ROTATION[index % ROTATION.length];
   if (slide.kind === 'cover' && !candidates.length) motif = 'orbit';
   const family = familyFor(slide);
+  // Métaphore : une page sur deux (hors couverture), le mot qui porte le sens en très grand corps au lieu
+  // de l'icône dans des anneaux — jamais deux visuels « icône en orbite » consécutifs (D-04)
+  const kw = keywordFor(slide);
+  const look = family === 'metaphor' && slide.kind !== 'cover' && slide.kind !== 'closing' && index % 2 === 0 && kw ? 'word' : 'emblem';
   return {
     source: 'generative',
     family,
-    word: family === 'typo' ? keywordFor(slide) : '',
+    look,
+    word: family === 'typo' || look === 'word' ? kw : '',
     icon: semanticIcon ? icon : '',
     motif,
     seed: hashStr(`${slide.title}|${index}`),
@@ -112,6 +117,12 @@ export function pickGenerativeVisual(slide = {}, index = 0, used = { icons: new 
  * Plan du deck : icônes distinctes d'une slide à l'autre, motifs variés quand le texte le permet.
  * La couverture passe en premier ; elle reçoit le motif le plus fort.
  */
+/** Fige le visuel dessiné actuel d'une slide (appelé avant qu'une correction de texte ne le change). */
+export function lockGenerative(plan, slide, index) {
+  const e = planEntryFor(plan, slide, index);
+  return { icon: e.icon || '', motif: e.motif, word: e.word || '', family: e.family || 'metaphor', seed: e.seed };
+}
+
 export function planGenerativeVisuals(slides = []) {
   const used = { icons: new Set(), motifs: new Set() };
   return (Array.isArray(slides) ? slides : []).map((s, i) => {
@@ -124,6 +135,13 @@ export function planGenerativeVisuals(slides = []) {
 
 /** Le visuel du plan correspond-il encore à cette slide (texte inchangé) ? */
 export function planEntryFor(plan, slide, index) {
+  // Visuel figé par une correction de texte : gardé tant que la famille (direction) est la même
+  const lk = slide?.genLock;
+  if (lk && lk.motif && (lk.family || 'metaphor') === familyFor(slide)) {
+    const base = pickGenerativeVisual(slide, index);
+    // Le mot affiché en grand suit toujours le texte actuel (jamais un mot qui n'y figure plus) — B10
+    return { ...base, icon: lk.icon ?? base.icon, motif: lk.motif, seed: Number.isFinite(lk.seed) ? lk.seed : base.seed };
+  }
   const e = Array.isArray(plan) ? plan[index] : null;
   // Le plan d'une autre direction ne sert jamais : même texte, mais autre famille de visuel
   if (e && e.key === hashStr(slideText(slide)) && (e.family || 'metaphor') === familyFor(slide)) return e;

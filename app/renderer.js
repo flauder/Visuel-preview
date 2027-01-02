@@ -95,15 +95,25 @@ function cutoutImage(img, mask) {
 }
 
 /** Visuels génératifs : même bichromie que les photos (le support entier forme une série). */
+const duoScratchPool = [];
+function duoScratch(i, w, h) {
+  let c = duoScratchPool[i];
+  if (!c) { c = document.createElement('canvas'); duoScratchPool[i] = c; }
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  return c;
+}
 function drawGenerativeVisual(ctx, box, spec, T, opts) {
   if (imageTreatment !== 'duotone' || typeof document === 'undefined' || !ctx.canvas) return drawGenerativeRaw(ctx, box, spec, T, opts);
   const cw = ctx.canvas.width, ch = ctx.canvas.height;
-  const off = document.createElement('canvas'); off.width = cw; off.height = ch;
+  // Deux toiles de travail réutilisées (rendu synchrone) : plus de deux canvas plein format créés à chaque appel
+  const off = duoScratch(0, cw, ch);
   const g = off.getContext('2d');
+  g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, cw, ch);
   g.setTransform(ctx.getTransform());
   const res = drawGenerativeRaw(g, box, spec, T, opts);
-  const t = document.createElement('canvas'); t.width = cw; t.height = ch;
+  const t = duoScratch(1, cw, ch);
   const h = t.getContext('2d');
+  h.setTransform(1, 0, 0, 1, 0, 0); h.globalAlpha = 1; h.globalCompositeOperation = 'source-over'; h.clearRect(0, 0, cw, ch);
   h.drawImage(off, 0, 0);
   h.globalCompositeOperation = 'saturation'; h.fillStyle = '#808080'; h.fillRect(0, 0, cw, ch);
   h.globalCompositeOperation = 'color'; h.fillStyle = duoTheme?.mid || '#9a7a4c'; h.fillRect(0, 0, cw, ch);
@@ -219,7 +229,7 @@ function recordAntvTexts(ctx, slide, img, box, T) {
 }
 
 export const THEMES = {
-  executif:  { label: 'Exécutif sobre',       bg: '#0b0b0a', surface: '#121210', soft: '#161614', ink: '#ece8e1', muted: '#b9b5ae', secondary: '#86827b', line: '#2b2a27', accent: '#b9a27a', accentAlt: '#a9b4c2', accentLight: '#b9a27a', darkBar: '#0b0b0a', darkText: '#ece8e1', pastels: ['#141412', '#141412', '#141412', '#141412'], pills: ['#1f1e1b', '#1f1e1b', '#1f1e1b', '#1f1e1b'], isExec: true },
+  executif:  { label: 'Exécutif sobre',       bg: '#0b0b0a', surface: '#121210', soft: '#161614', ink: '#ece8e1', muted: '#b9b5ae', secondary: '#a8a196', line: '#2b2a27', accent: '#b9a27a', accentAlt: '#a9b4c2', accentLight: '#b9a27a', darkBar: '#0b0b0a', darkText: '#ece8e1', pastels: ['#141412', '#141412', '#141412', '#141412'], pills: ['#1f1e1b', '#1f1e1b', '#1f1e1b', '#1f1e1b'], isExec: true },
   ivory:     { label: 'Ivoire & Bleu nuit',   bg: '#FAF7F2', surface: '#FFFFFF', soft: '#F1ECE2', ink: '#0A1130', muted: '#5B647A', accent: '#155EEF', accentLight: '#60A5FA', darkBar: '#0A1130', darkText: '#FFFFFF', pastels: ['#FFF4EC', '#EEF9F4', '#EFF6FF', '#F5F0FF'], pills: ['#FDE6D4', '#D5F0E3', '#DBEAFE', '#E9D5FF'] },
   pure:      { label: 'Blanc & Électrique',   bg: '#FFFFFF', surface: '#F8FAFC', soft: '#F1F5F9', ink: '#0B132B', muted: '#64748B', accent: '#1D5BFF', accentLight: '#60A5FA', darkBar: '#0B132B', darkText: '#FFFFFF', pastels: ['#EFF6FF', '#F0FDF4', '#FEF3C7', '#F5F3FF'], pills: ['#DBEAFE', '#DCFCE7', '#FDE68A', '#EDE9FE'] },
   night:     { label: 'Nuit Exécutive',       bg: '#0B1120', surface: '#162033', soft: '#1E293B', ink: '#F8FAFC', muted: '#94A3B8', accent: '#38BDF8', accentLight: '#7DD3FC', darkBar: '#1E293B', darkText: '#FFFFFF', pastels: ['#16243D', '#122B29', '#2A1F3D', '#2E2218'], pills: ['#1E3A5F', '#164E3B', '#3B2560', '#4A311D'] },
@@ -362,6 +372,18 @@ function contrastText(hex) {
 
 function splitLongWord(ctx, word, maxW) {
   if (!(maxW > 0) || ctx.measureText(word).width <= maxW) return [word];
+  // Mot composé : coupe d'abord après le trait d'union (« rendez- / vous »), jamais au milieu d'une syllabe
+  if (/\p{L}-\p{L}/u.test(word)) {
+    const bits = word.split(/(?<=-)/);
+    const out = [];
+    let cur = '';
+    for (const b of bits) {
+      if (cur && ctx.measureText(cur + b).width > maxW) { out.push(cur); cur = b; }
+      else cur += b;
+    }
+    if (cur) out.push(cur);
+    if (out.every(x => ctx.measureText(x).width <= maxW)) return out;
+  }
   const parts = [];
   let cur = '';
   for (const ch of Array.from(word)) {
@@ -380,6 +402,7 @@ function wrapTextInfo(ctx, text, maxW, maxLines = 4) {
     const cleanPara = para
       .replace(/[ \t]+/g, ' ')
       .trim()
+      .replace(/(\p{L})'(\p{L})/gu, '$1\u2019$2')
       .replace(/ ([?!:;»])/g, '\u00A0$1')
       .replace(/([«]) /g, '$1\u00A0');
     // Mot plus large que la colonne (URL, identifiant) : découpé à la largeur mesurée
@@ -419,7 +442,10 @@ function fitTitle(ctx, text, maxW, maxLines, startSize, minSize = 22, fontFamily
   let size = uppercase ? Math.round(startSize * 0.88) : startSize;
   ctx.font = `${fontWeight} ${size}px ${fontFamily}`;
   let res = wrapTextInfo(ctx, raw, maxW, maxLines);
-  while (size > floorSize && (res.truncated || res.lines.some(l => ctx.measureText(l).width > maxW))) {
+  // Un titre ne coupe jamais un mot au milieu : la taille baisse tant qu'un mot seul dépasse la colonne
+  const words = raw.split(/\s+/).filter(Boolean);
+  const wordTooWide = () => words.some(w => ctx.measureText(w).width > maxW);
+  while (size > floorSize && (res.truncated || wordTooWide() || res.lines.some(l => ctx.measureText(l).width > maxW))) {
     size -= 4;
     ctx.font = `${fontWeight} ${size}px ${fontFamily}`;
     res = wrapTextInfo(ctx, raw, maxW, maxLines);
@@ -428,7 +454,23 @@ function fitTitle(ctx, text, maxW, maxLines, startSize, minSize = 22, fontFamily
     // Jamais de texte coupé : autorise des lignes supplémentaires plutôt que tronquer
     res = wrapTextInfo(ctx, raw, maxW, maxLines + 4);
   }
+  res = balanceTitleLines(ctx, raw, maxW, res);
   return { size, lines: res.lines };
+}
+
+/** Pas de mot seul en dernière ligne d'un titre (« … plus / vite ») : colonne resserrée par pas de 6 %
+ *  tant que le nombre de lignes ne change pas ; sinon le découpage d'origine est gardé. */
+function balanceTitleLines(ctx, raw, maxW, res) {
+  const last = res.lines[res.lines.length - 1] || '';
+  if (res.lines.length < 2 || /\s/.test(last.trim()) || ctx.measureText(last).width >= 0.4 * ctx.measureText(res.lines[res.lines.length - 2]).width) return res;
+  const words = String(raw).split(/\s+/).filter(Boolean);
+  for (const k of [0.94, 0.88, 0.82]) {
+    if (words.some(w => ctx.measureText(w).width > maxW * k)) break;
+    const alt = wrapTextInfo(ctx, raw, maxW * k, res.lines.length);
+    const altLast = alt.lines[alt.lines.length - 1] || '';
+    if (!alt.truncated && alt.lines.length === res.lines.length && /\s/.test(altLast.trim())) return alt;
+  }
+  return res;
 }
 
 function fitBodyText(ctx, text, maxW, maxH, startSize, minSize = 18, fontPrefix = '400', fontFamily = 'Inter, sans-serif', lineRatio = 1.38) {
@@ -1027,7 +1069,7 @@ function drawInfographicPage(ctx, slide, meta, W, H, M, T, fontCfg, cornerCfg) {
   ctx.fillStyle = T.muted;
   ctx.font = '700 20px Inter, sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText((meta.theme || 'GUIDE PRATIQUE 2026').toUpperCase(), M, 52, W * 0.55);
+  ctx.fillText((meta.theme || 'GUIDE PRATIQUE').toUpperCase(), M, 52, W * 0.55);
   ctx.textAlign = 'right';
   ctx.fillStyle = T.ink;
   ctx.fillText(meta.author || 'Studio Exécutif', W - M, 52, W * 0.35);
@@ -1166,7 +1208,7 @@ function drawInfographicPage(ctx, slide, meta, W, H, M, T, fontCfg, cornerCfg) {
     }
     ctx.font = '700 22px Inter, sans-serif';
     ctx.textAlign = 'center';
-    const ctaText = [meta.author, meta.tagline].filter(Boolean).join(' · ') || 'Enregistrez ce guide pour vos projets';
+    const ctaText = [meta.author, meta.tagline || meta.theme].filter(Boolean).join(' · ');
     ctx.fillText(ctaText, W / 2, H - 62, W - M * 2 - 48);
     ctx.textAlign = 'left';
   }
@@ -1319,7 +1361,8 @@ function vRule(ctx, x, y, h, color, lw = 1) {
 }
 
 // Surtitre éditorial : « 02 ——— PROBLÈME » (numéro en accent, filet, rôle espacé).
-function drawKicker(ctx, x, y, num, role, T, align = 'left', size = 17) {
+// Surtitre : 21 px (lisible sur téléphone une fois le 4:5 réduit à ~390 pt ; auparavant 17 px)
+function drawKicker(ctx, x, y, num, role, T, align = 'left', size = 21) {
   ctx.save();
   ctx.textAlign = 'left';
   ctx.font = `500 ${size}px Inter, sans-serif`;
@@ -1345,7 +1388,7 @@ function drawSwipeFooter(ctx, T, W, H, M, index, total, footerY) {
   ctx.fillRect(M, footerY, W - M * 2, 1);
   if (total > 1 && index < total - 1) {
     ctx.fillStyle = T.isExec ? (T.secondary || T.muted) : T.muted;
-    ctx.font = '400 22px Inter, sans-serif';
+    ctx.font = `400 ${W <= 1200 ? 26 : 22}px Inter, sans-serif`;
     ctx.textAlign = 'left';
     ctx.fillText('Glissez pour la suite', M, footerY + 46, W - M * 2);
     ctx.strokeStyle = T.accent;
@@ -2199,11 +2242,17 @@ function resetContext(ctx, w, h) {
 const NON_IMAGE_RENDER_KINDS = new Set(['infographic', 'cycle', 'pillars', 'timeline', 'split', 'quote', 'radar', 'bar', 'line', 'donut', 'typo', 'dots', 'dial', 'units']);
 
 function drawHeaderBar(ctx, slide, meta, T, styleId, W, M, index, total, overPhoto = false) {
-  ctx.fillStyle = overPhoto ? '#ece8e1' : (T.isExec ? (T.secondary || T.muted) : T.ink);
-  ctx.font = T.isExec ? '500 18px Inter, sans-serif' : '700 26px Inter, sans-serif';
+  // En-tête de même ton sur toutes les slides d'un support (sur photo comme sur fond uni) — D-07
+  ctx.fillStyle = overPhoto ? (T.isExec ? 'rgba(236,232,225,0.72)' : '#ece8e1') : (T.isExec ? (T.secondary || T.muted) : T.ink);
+  // Repères lisibles sur téléphone : 24 px en 4:5 (1080 px affichés sur ~390 pt), 20 px en 16:9
+  const markPx = W <= 1200 ? 26 : 20;
+  ctx.font = T.isExec ? `500 ${markPx}px Inter, sans-serif` : '700 26px Inter, sans-serif';
   ctx.textAlign = 'left';
+  // Capitales espacées par l'interlettrage du canvas (texte réel, lisible par la recherche du PDF) ; repli : espaces
+  const canSpace = T.isExec && 'letterSpacing' in ctx;
+  if (canSpace) ctx.letterSpacing = `${Math.round(markPx * 0.22)}px`;
   const headerLabel = T.isExec
-    ? (meta.author || 'STUDIO EXÉCUTIF').toUpperCase().split('').join(' ')
+    ? (canSpace ? (meta.author || 'STUDIO EXÉCUTIF').toUpperCase() : (meta.author || 'STUDIO EXÉCUTIF').toUpperCase().split('').join(' '))
     : (meta.author || 'Studio Exécutif');
   let labelX = M;
   const brandImg = meta._brandImg;
@@ -2215,6 +2264,7 @@ function drawHeaderBar(ctx, slide, meta, T, styleId, W, M, index, total, overPho
     labelX = M + w + 18;
   }
   ctx.fillText(headerLabel, labelX, 62, W * 0.65 - (labelX - M));
+  if (canSpace) ctx.letterSpacing = '0px';
   if (T.isExec) {
     ctx.strokeStyle = overPhoto ? 'rgba(236,232,225,0.28)' : (T.line || '#2b2a27');
     ctx.lineWidth = 1;
@@ -2231,7 +2281,7 @@ function drawHeaderBar(ctx, slide, meta, T, styleId, W, M, index, total, overPho
     } else {
       ctx.fillStyle = overPhoto ? (T.isExec ? T.accent : '#ece8e1') : (T.isExec ? T.accent : T.ink);
       ctx.textAlign = 'right';
-      ctx.font = T.isExec ? '500 18px Inter, sans-serif' : '700 26px Inter, sans-serif';
+      ctx.font = T.isExec ? `500 ${markPx}px Inter, sans-serif` : '700 26px Inter, sans-serif';
       ctx.fillText(`${index + 1} / ${total}`, W - M, 62);
     }
   }
@@ -2266,7 +2316,11 @@ function drawImmersivePhotoSlide(ctx, slide, preloadedImg, layout, T0, fontCfg, 
   const capLines = hasCap ? wrapText(ctx, slide.caption, isWide ? maxW : Math.round(maxW * 0.9), 3) : [];
   const [lH, lS] = String(slide.leftCol || '').split('|').map(t => t.trim());
   const [rH, rS] = String(slide.rightCol || '').split('|').map(t => t.trim());
-  const hasCols = !!(lH || rH);
+  // Couverture : colonnes qui ne font que répéter le titre (« Le chatbot | L’agent » sous « Un chatbot répond. Un agent agit. ») masquées
+  const coreOf = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’']/g, ' ').replace(/\b(le|la|les|l|un|une|des|du|de|d)\b/g, ' ').replace(/[^a-z0-9 ]/g, ' ').trim();
+  const titleCore = ` ${coreOf(slide.title)} `;
+  const echoesTitle = h => !h || coreOf(h).split(/\s+/).filter(Boolean).every(w => titleCore.includes(` ${w} `));
+  const hasCols = !!(lH || rH) && !(isCover && !lS && !rS && echoesTitle(lH) && echoesTitle(rH));
   const figSize = isWide ? 58 : 68;
   const colsH = hasCols ? 46 + figSize + (lS || rS ? 38 : 0) : 0;
   const kickerH = 58;
@@ -2370,17 +2424,16 @@ function drawImmersivePhotoSlide(ctx, slide, preloadedImg, layout, T0, fontCfg, 
     const fy = H - (isWide ? 66 : 84);
     hRule(ctx, M, fy - 30, W - M * 2, 'rgba(236,232,225,0.22)');
     ctx.fillStyle = 'rgba(236,232,225,0.72)';
-    ctx.font = '400 21px Inter, sans-serif';
+    ctx.font = `400 ${isWide ? 22 : 24}px Inter, sans-serif`;
     const theme = String(meta.theme || '').trim();
     const norm = t => String(t || '').toLowerCase().replace(/[^a-zà-ÿ0-9]+/g, ' ').trim();
     const echoesTitle = norm(slide.title).startsWith(norm(theme).slice(0, 28));
     if (theme && !echoesTitle && !(hasCap && isDuplicateCaption(theme, slide.caption))) ctx.fillText(theme, M, fy + 4, (W - M * 2) * 0.6);
-    ctx.fillStyle = T.accent;
+    // Même invitation que sur les autres slides (« Glissez pour la suite »), même taille lisible — D-07
+    ctx.fillStyle = 'rgba(236,232,225,0.72)';
     ctx.textAlign = 'right';
-    ctx.font = '500 20px Inter, sans-serif';
-    setLetterSpacing(ctx, 4);
-    ctx.fillText('GLISSEZ', W - M - 52, fy + 4);
-    setLetterSpacing(ctx, 0);
+    ctx.font = `400 ${isWide ? 22 : 26}px Inter, sans-serif`;
+    ctx.fillText('Glissez pour la suite', W - M - 52, fy + 4);
     ctx.textAlign = 'left';
     ctx.strokeStyle = T.accent;
     ctx.lineWidth = 1.5;
@@ -2554,8 +2607,10 @@ function fitTitleGroups(ctx, title, maxW, maxLines, startSize, minSize, fontCfg,
     ctx.font = `${weight} ${size}px ${fontCfg.titleFont}`;
     const infos = parts.map(t => wrapTextInfo(ctx, t, maxW, maxLines));
     const n = infos.reduce((a, g) => a + g.lines.length, 0);
-    const fits = n <= maxLines && !infos.some(g => g.truncated || g.lines.some(l => ctx.measureText(l).width > maxW));
-    if (fits) return { size, groups: infos.map(g => g.lines) };
+    // Un mot plus large que la colonne ferait couper le mot au milieu : la taille baisse d'abord
+    const wordTooWide = parts.some(t => t.split(/\s+/).some(w => w && ctx.measureText(w).width > maxW));
+    const fits = n <= maxLines && !wordTooWide && !infos.some(g => g.truncated || g.lines.some(l => ctx.measureText(l).width > maxW));
+    if (fits) return { size, groups: infos.map((g, i) => balanceTitleLines(ctx, parts[i], maxW, g).lines) };
     if (size <= minSize) return { size, groups: parts.map(t => wrapText(ctx, t, maxW, maxLines + 4)) };
     size = Math.max(minSize, size - 4);
   }
@@ -2935,7 +2990,7 @@ export async function renderSlideToCanvas(canvas, slideIn, index, total, meta = 
       wrapText(ctx, slide.caption || 'Répondez en commentaire.', W - M * 2, 2).forEach((l, i) => ctx.fillText(l, M, 550 + i * 48, W - M * 2));
       ctx.fillStyle = T.accentLight;
       ctx.font = '600 24px Inter, sans-serif';
-      ctx.fillText(meta.tagline || 'Présentation exécutive', M, H - 64, W - M * 2);
+      ctx.fillText(meta.tagline || meta.theme || '', M, H - 64, W - M * 2);
       return done();
     }
 
@@ -3216,12 +3271,15 @@ function drawDataArtSlide(ctx, slide, layout, T, fontCfg, W, H, M, isWide) {
     ring(R - lw / 2, d.missing ? 0 : (d.a || 0) / max, withAlpha(T.muted, 0.55), lw);
     ring(R - lw * 1.9, d.missing ? 0 : (d.b || 0) / max, accent, lw);
     ctx.textAlign = 'center';
-    ctx.fillStyle = ink;
+    // Au centre : la valeur d'arrivée (la promesse) en champagne ; la valeur de départ en dessous, en retrait
+    const hasB = !d.missing && !!d.bText;
+    ctx.fillStyle = hasB ? accent : ink;
     ctx.font = `${weight} ${Math.round(R * 0.36)}px ${serif}`;
-    tf('leftCol.0'); ctx.fillText(d.missing ? '—' : (d.aText || d.bText), cx, cy + R * 0.1, R * 1.1); tfEnd();
-    if (!d.missing && d.scale.label) {
-      ctx.fillStyle = muted; ctx.font = `500 ${isWide ? 18 : 20}px Inter, sans-serif`;
-      ctx.fillText(`cadran de ${d.scale.label}`, cx, cy + R * 0.1 + (isWide ? 34 : 40), R);
+    if (hasB) { tf('rightCol.0'); ctx.fillText(d.bText, cx, cy + R * 0.1, R * 1.1); tfEnd(); }
+    else { tf('leftCol.0'); ctx.fillText(d.missing ? '—' : (d.aText || d.bText), cx, cy + R * 0.1, R * 1.1); tfEnd(); }
+    if (hasB && d.aText) {
+      ctx.fillStyle = muted; ctx.font = `400 ${isWide ? 22 : 26}px Inter, sans-serif`;
+      tf('leftCol.0'); ctx.fillText(`au lieu de ${d.aText}`, cx, cy + R * 0.1 + (isWide ? 40 : 48), R * 1.2); tfEnd();
     }
     // légende
     ctx.textAlign = 'left';

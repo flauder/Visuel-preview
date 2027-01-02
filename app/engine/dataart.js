@@ -27,7 +27,7 @@ export function parseDuration(text) {
 
 /** Cadran adapté à la plus grande durée (60 min, 3 h, 12 h, 24 h, 7 jours, 4 semaines). */
 export function dialScale(maxMin) {
-  for (const [lim, label] of [[60, '1 heure'], [180, '3 heures'], [720, '12 heures'], [1440, '24 heures'], [10080, '7 jours'], [40320, '4 semaines']]) if (maxMin <= lim) return { max: lim, label };
+  for (const [lim, label] of [[60, '1 heure'], [180, '3 heures'], [240, '4 heures'], [360, '6 heures'], [720, '12 heures'], [1440, '24 heures'], [10080, '7 jours'], [40320, '4 semaines']]) if (maxMin <= lim) return { max: lim, label };
   return { max: Math.ceil(maxMin / 40320) * 40320, label: '' };
 }
 

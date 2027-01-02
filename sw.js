@@ -1,5 +1,5 @@
 /* Studio Editorial — assets locaux uniquement ; zéro API externe. */
-const VERSION='studio-editorial-v7.33';
+const VERSION='studio-editorial-v7.36';
 const CORE=[
  './',
  './index.html',
@@ -89,7 +89,8 @@ const OPTIONAL=[
 ];
 self.addEventListener('install',event=>{
  // Seul le noyau est précaché : pas de téléchargement massif à la première visite
- event.waitUntil(caches.open(VERSION).then(cache=>cache.addAll(CORE)).then(()=>self.skipWaiting()));
+ // cache:'reload' : le noyau est pris sur le réseau, jamais dans le cache HTTP (pas de modules de versions mélangées, T-03)
+ event.waitUntil(caches.open(VERSION).then(cache=>cache.addAll(CORE.map(u=>new Request(u,{cache:'reload'})))).then(()=>self.skipWaiting()));
 });
 self.addEventListener('activate',event=>{
  event.waitUntil((async()=>{
@@ -113,7 +114,7 @@ async function onlineFirst(request){
   const ctrl=new AbortController();
   const timer=setTimeout(()=>ctrl.abort(),3500);
   try{
-   const response=await fetch(request,{signal:ctrl.signal});
+   const response=await fetch(request,{signal:ctrl.signal,cache:'no-cache'});
    if(response.status>=500)return cached;
    if(response.ok)await cache.put(request,response.clone()).catch(()=>{});
    return response;

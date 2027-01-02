@@ -252,6 +252,46 @@ export function parseBrief(text) {
     }
   }
 
+  // Brief écrit d'un seul bloc (un ou deux paragraphes, sans retours à la ligne) : une idée par phrase,
+  // sinon le titre est tronqué et répété sur plusieurs slides. Les fragments courts restent avec la phrase
+  // précédente (« Aujourd'hui : 4 h. Demain : 15 min. » reste une seule idée).
+  if (!rawPages.length && contentLines.length && contentLines.length <= 2 && contentLines.some(l => l.length > 110 || (l.length > 60 && /[.!?…]\s+\S/.test(l)))) {
+    const split = [];
+    for (const l of contentLines) {
+      // Abréviations protégées (« M. Dupont », « p. ex. », « Dr. ») : jamais de coupure après elles
+      const ABBR = /(?:^|\s)(?:M|Mme|Mlle|MM|Dr|Pr|Me|St|Ste|cf|env|etc|ex|p|n°|vol|art|fig|av|apr|J\.-C)\.$/u;
+      const raw = l.length > 60 ? l.split(/(?<=[.!?…])\s+(?=[«"“]?[A-ZÀ-ÖØ-Þ0-9])/u) : [l];
+      const parts = [];
+      for (const r of raw) { if (parts.length && ABBR.test(parts[parts.length - 1])) parts[parts.length - 1] += ` ${r}`; else parts.push(r); }
+      for (const part of parts) {
+        const t = part.trim();
+        if (!t) continue;
+        if (split.length && t.length < 35 && split[split.length - 1].length < 35) split[split.length - 1] += ` ${t}`;
+        else split.push(t);
+      }
+    }
+    // Phrase très longue (une seule phrase à virgules) : une idée par proposition, d'après les connecteurs
+    // (« alors que », « donc », « grâce à », « avec pour objectif »…) ; aucun mot ajouté hors étiquettes de rôle.
+    const CONNECT = /,?\s+(alors que|tandis que|donc|grâce à|grâce aux|afin de|avec pour objectif|avec l'objectif|avec l’objectif|pour que|mais|car)\s+/i;
+    const LABEL = { 'grâce à': 'Les leviers : ', 'grâce aux': 'Les leviers : ' };
+    const cap = t => t.charAt(0).toLocaleUpperCase('fr-FR') + t.slice(1);
+    const clauses = [];
+    for (const item of split) {
+      if (item.length <= 90) { clauses.push(item); continue; }
+      let rest = item;
+      let label = '';
+      for (let guard = 0; guard < 8; guard++) {
+        const m = rest.match(CONNECT);
+        if (!m || m.index < 25 || rest.length - m.index - m[0].length < 20) { clauses.push(label + cap(rest.replace(/^[,;\s]+/, ''))); break; }
+        clauses.push(label + cap(rest.slice(0, m.index).replace(/^[,;\s]+/, '')));
+        label = LABEL[m[1].toLowerCase()] || '';
+        rest = rest.slice(m.index + m[0].length);
+      }
+    }
+    const finalLines = clauses.map(t => t.replace(/\s*[.;,]\s*$/, t.endsWith('?') ? '?' : '.').replace(/\.\.$/, '.'));
+    if (finalLines.length > contentLines.length) contentLines.splice(0, contentLines.length, ...finalLines);
+  }
+
   // Résoudre chaque entrée du plan selon les règles A.2 & A.3
   const plan = rawPages.map((p, idx) => {
     const { label, inlineContent } = splitPlanHeader(p.header);

@@ -24,7 +24,8 @@ test('EF-14: tokens exacts de l’univers Exécutif sobre et 5 univers disponibl
   assert.equal(THEMES.executif.bg, '#0b0b0a');
   assert.equal(THEMES.executif.ink, '#ece8e1');
   assert.equal(THEMES.executif.muted, '#b9b5ae');
-  assert.equal(THEMES.executif.secondary, '#86827b');
+  // V8 (D-03) : texte secondaire éclairci pour un contraste d'environ 7:1 sur le fond #0b0b0a (auparavant #86827b, ~5:1)
+  assert.equal(THEMES.executif.secondary, '#a8a196');
   assert.equal(THEMES.executif.line, '#2b2a27');
   assert.equal(THEMES.executif.accent, '#b9a27a');
   assert.equal(THEMES.executif.accentAlt, '#a9b4c2');
